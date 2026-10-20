@@ -2,6 +2,8 @@ package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Handler;
@@ -14,6 +16,11 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ImageView;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 
 
 /**
@@ -27,7 +34,11 @@ import android.view.accessibility.AccessibilityNodeInfo;
  * which Fire OS hosts in the same activity) it sends the user back here. Amazon's Settings and
  * Appstore tabs are left alone.
  *
+ * With READ_LOGS it also watches the system log for the HOME start Fire OS logs as it acts on the press,
+ * a few hundred ms before Amazon's home sends its window event, and leaves from there.
+ *
  * Enable over adb:
+ *   pm grant com.gathin.tvhome android.permission.READ_LOGS   (optional; before enabling the service)
  *   settings put secure enabled_accessibility_services com.gathin.tvhome/.HomeKeyService
  *   settings put secure accessibility_enabled 1
  */
@@ -63,6 +74,13 @@ public class HomeKeyService extends AccessibilityService {
         launcherInFront = inFront;
     }
 
+    /** This launcher as it last looked (MainActivity, on leaving); the cover shows it instead of black. */
+    private static volatile Bitmap coverPicture;
+
+    static void setCoverPicture(Bitmap picture) {
+        coverPicture = picture;
+    }
+
     /** Called by MainActivity once its first frame after a resume is on screen: the cover can go. */
     static void launcherDrawn() {
         HomeKeyService s = instance;
@@ -84,13 +102,16 @@ public class HomeKeyService extends AccessibilityService {
     private volatile String fireActivity;
 
     private static final String TAG = "HomeKeyService";
-    /** Black like the launcher's window background; hides Amazon's home while this launcher comes back. */
+    /** A picture of this launcher (black before there is one); hides Amazon's home while this launcher comes back. */
     private View cover;
-    /** After our first frame is out: time for Fire OS to put the window on screen before the cover goes. */
+    /**
+     * After our first frame is out. Fire OS holds the switch to this launcher while the cover is up and then
+     * fades it in from black (≈0.3 s) once the cover goes, so a later lift only makes the picture stay longer.
+     */
     private static final long COVER_AFTER_DRAW_MS = 50;
     /** Fallback when MainActivity's first-frame call does not come: lift this long after its window appears. */
     private static final long COVER_LIFT_MS = 120;
-    /** Never leave the screen black if this launcher does not come back (it crashed, or Fire OS refused). */
+    /** Never leave the screen covered if this launcher does not come back (it crashed, or Fire OS refused). */
     private static final long COVER_MAX_MS = 2500;
     /** Amazon reports its home twice per Home press, 300-500 ms apart; one bounce covers both. */
     private static final long BOUNCE_REPEAT_MS = 1500;
@@ -101,6 +122,10 @@ public class HomeKeyService extends AccessibilityService {
     private int retries;
     private static final int MAX_RETRIES = 5;
 
+    private static final String READ_LOGS = "android.permission.READ_LOGS";
+    private volatile boolean watchingLog;
+    private volatile Process logcat;
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -108,6 +133,11 @@ public class HomeKeyService extends AccessibilityService {
         readerThread.start();
         reader = new Handler(readerThread.getLooper());
         instance = this;
+        // The log group comes with the process, so a grant counts once this process was started after it.
+        if (checkSelfPermission(READ_LOGS) == PackageManager.PERMISSION_GRANTED) {
+            watchingLog = true;
+            new Thread(this::watchLog, TAG + "-log").start();
+        }
     }
 
     @Override
@@ -115,7 +145,58 @@ public class HomeKeyService extends AccessibilityService {
         instance = null;
         hideCover();
         if (readerThread != null) readerThread.quitSafely();
+        watchingLog = false;
+        Process p = logcat;
+        if (p != null) p.destroy();
         return super.onUnbind(intent);
+    }
+
+    // ---- log thread --------------------------------------------------------------------------------
+
+    private void watchLog() {
+        while (watchingLog) {
+            long since = System.currentTimeMillis();
+            try {
+                // -T 1 starts at the newest line instead of the whole buffer.
+                logcat = new ProcessBuilder("logcat", "-b", "system", "-v", "epoch", "-T", "1",
+                        "ActivityTaskManager:I", "*:S").redirectErrorStream(true).start();
+                BufferedReader r = new BufferedReader(new InputStreamReader(logcat.getInputStream()));
+                Log.i(TAG, "watching the log for Home");
+                String line;
+                while (watchingLog && (line = r.readLine()) != null) {
+                    if (isHomePress(line, since)) handler.post(this::onHomeLogged);
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "log watch failed", e);
+            } finally {
+                Process p = logcat;
+                if (p != null) p.destroy();
+            }
+            if (watchingLog) SystemClock.sleep(5000);   // logcat ended (it does on a log reset): start again
+        }
+    }
+
+    /**
+     * Fire OS starting Amazon's home for the remote's Home (system or root uid; a tile or app would show its
+     * own uid), logged no earlier than {@code since} (wall-clock ms; -T 1 replays the newest, older line).
+     */
+    static boolean isHomePress(String line, long since) {
+        if (!line.contains("cat=[android.intent.category.HOME]") || !line.contains("cmp=" + FIRE_LAUNCHER + "/")) return false;
+        String t = line.trim();
+        if (!t.endsWith("from uid 1000") && !t.endsWith("from uid 0")) return false;
+        try {
+            return (long) (Double.parseDouble(t.substring(0, t.indexOf(' '))) * 1000) >= since;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Main thread. Home while this launcher is in front is left to the window event, as before. */
+    private void onHomeLogged() {
+        Log.d(TAG, "home logged");
+        if (launcherInFront) return;
+        reader.post(cancelCheck);
+        bounce();
     }
 
     @Override
@@ -247,7 +328,17 @@ public class HomeKeyService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.OPAQUE);
         lp.windowAnimations = 0;
-        View v = new View(this);
+        // This launcher as it looked when left, instead of black, while it comes back.
+        Bitmap picture = coverPicture;
+        View v;
+        if (picture != null) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_XY);
+            iv.setImageBitmap(picture);
+            v = iv;
+        } else {
+            v = new View(this);
+        }
         v.setBackgroundColor(Color.BLACK);
         try {
             ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(v, lp);

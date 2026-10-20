@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ChangedPackages;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
@@ -37,6 +38,7 @@ import android.text.TextUtils;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
@@ -384,7 +386,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     /**
-     * HomeKeyService covers Amazon's home with black until this launcher is back; tell it once our first
+     * HomeKeyService covers Amazon's home with a picture of this launcher until it is back; tell it once our first
      * frame after this resume has gone out (the frame callback runs at the vsync after that draw).
      */
     private void liftCoverAfterFirstFrame() {
@@ -397,6 +399,23 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 return true;
             }
         });
+    }
+
+    /**
+     * Copies this screen as it is now, while it is still shown, for HomeKeyService's cover: coming back
+     * then shows this launcher instead of black. Only this window: dialogs and popups are not in it.
+     */
+    private void pictureForCover() {
+        View decor = getWindow().getDecorView();
+        if (decor.getWidth() <= 0 || decor.getHeight() <= 0) return;
+        Bitmap picture = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(getWindow(), picture, result -> {
+                if (result == PixelCopy.SUCCESS) HomeKeyService.setCoverPicture(picture);
+            }, handler);
+        } catch (IllegalArgumentException e) {
+            // No surface (the window is already gone): keep the previous picture.
+        }
     }
 
     /** Package-manager sequence number at the last tile load; -1 before the first. */
@@ -487,6 +506,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     protected void onPause() {
+        pictureForCover();
         super.onPause();
         HomeKeyService.setLauncherInFront(false);
         handler.removeCallbacks(airplayCheck);

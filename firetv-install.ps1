@@ -26,8 +26,14 @@ try {
     'pm install -r /data/local/tmp/tvhome.apk',
     'rm -f /data/local/tmp/tvhome.apk',
     'pm grant com.gathin.tvhome android.permission.ACCESS_FINE_LOCATION 2>/dev/null; echo location-granted',
+    # Home from the system log. The grant survives reinstalls; the log group comes with a process started
+    # after it, so on the very first install the log watch starts only from the next install (or reboot).
+    # Do not force-stop to get there sooner: Fire OS then leaves the accessibility service stuck "binding".
+    'pm grant com.gathin.tvhome android.permission.READ_LOGS 2>/dev/null; echo logs-granted',
     'settings put secure enabled_accessibility_services com.gathin.tvhome/.HomeKeyService',
     'settings put secure accessibility_enabled 1',
     'settings get secure enabled_accessibility_services',
-    "am start -W -n com.gathin.tvhome/.MainActivity | grep -E '^(Status|Error)'"
+    "am start -W -n com.gathin.tvhome/.MainActivity | grep -E '^(Status|Error)'",
+    'sleep 2; dumpsys accessibility | grep -E "Bound services"',
+    'grep Groups /proc/$(pidof com.gathin.tvhome)/status'
 ) | & $py -I $tv --batch
