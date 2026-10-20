@@ -51,6 +51,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
 
         /** Called for a D-pad direction key on a tile. Return true when handled (focus stays put). */
         boolean onTileVerticalKey(int position, int keyCode);
+
+        void onAirPlaySelected();
     }
 
     static final class Entry {
@@ -148,9 +150,11 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             if (ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
             if (pkg.equals(ctx.getPackageName()) || hidden.contains(pkg) || added.contains(pkg)) continue;
-            // A tile this launcher may not start is a dead tile (Fire OS AirPlay needs an Amazon permission).
+            // A tile this launcher may not start is a dead tile. Fire OS AirPlay is the exception: it needs an
+            // Amazon-signature permission, but HomeKeyService reaches it through Amazon's Settings.
             String perm = ri.activityInfo.permission;
-            if (perm != null && ctx.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) continue;
+            if (perm != null && ctx.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED
+                    && !pkg.equals(HomeKeyService.FIRE_AIRPLAY)) continue;
             ComponentName component = new ComponentName(pkg, ri.activityInfo.name);
             Intent main = pm.getLeanbackLaunchIntentForPackage(pkg);
             if (main != null && main.getComponent() != null && !main.getComponent().equals(component)) continue;
@@ -259,6 +263,10 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         if (e.kind == Entry.HOME_SETTINGS) {
             ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
+        if (HomeKeyService.FIRE_AIRPLAY.equals(e.pkg)) {
+            if (listener != null) listener.onAirPlaySelected();
             return;
         }
         if (FIRE_APPSTORE.equals(e.pkg)) {

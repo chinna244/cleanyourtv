@@ -45,6 +45,9 @@ public class HomeKeyService extends AccessibilityService {
     private static final long POLL_MS = 200;
     private static volatile long graceUntil;
 
+    /** Fire OS AirPlay: its activities need an Amazon permission; MainActivity opens it by broadcast instead. */
+    static final String FIRE_AIRPLAY = "com.apple.airplay.amazon.airplay";
+
     /** Called by the launcher right before it opens an app Fire OS hosts in its own launcher. */
     static void allowAmazonLauncherBriefly() {
         graceUntil = SystemClock.uptimeMillis() + GRACE_MS;

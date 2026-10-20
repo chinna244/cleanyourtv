@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/glass_panel"
+    android:padding="26dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/airplay_title"
+        android:textColor="#FFFFFFFF"
+        android:textSize="24sp"
+        android:fontFamily="@font/outfit" />
+
+    <TextView
+        android:id="@+id/airplayInstructions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:textColor="#D9FFFFFF"
+        android:textSize="15sp"
+        android:lineSpacingExtra="3sp"
+        android:fontFamily="@font/outfit" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="22dp"
+        android:orientation="horizontal"
+        android:gravity="end">
+
+        <TextView
+            android:id="@+id/airplayDone"
+            style="@style/TopButton"
+            android:text="@string/airplay_close"
+            android:nextFocusLeft="@id/airplayDone"
+            android:nextFocusRight="@+id/airplaySettings"
+            android:nextFocusUp="@id/airplayDone"
+            android:nextFocusDown="@id/airplayDone" />
+
+        <TextView
+            android:id="@+id/airplaySettings"
+            style="@style/TopButton"
+            android:text="@string/airplay_settings"
+            android:nextFocusLeft="@id/airplayDone"
+            android:nextFocusRight="@id/airplaySettings"
+            android:nextFocusUp="@id/airplaySettings"
+            android:nextFocusDown="@id/airplaySettings" />
+    </LinearLayout>
+</LinearLayout>

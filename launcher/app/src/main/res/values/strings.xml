@@ -46,4 +46,9 @@
     <string name="card_state_new">New</string>
     <string name="card_state_new_key">New key</string>
     <string name="card_state_new_label">New name</string>
+    <string name="airplay_title">AirPlay</string>
+    <string name="airplay_instructions">On your iPhone, iPad or Mac, open Control Center → Screen Mirroring and select:\n\n%1$s\n\nFor photos or videos, use the AirPlay button in the app.\n\nKeep both devices on the same Wi-Fi. You do not need to open AirPlay Settings to cast.</string>
+    <string name="airplay_settings">AirPlay Settings</string>
+    <string name="airplay_close">Done</string>
+    <string name="airplay_tv_fallback">your TV</string>
 </resources>

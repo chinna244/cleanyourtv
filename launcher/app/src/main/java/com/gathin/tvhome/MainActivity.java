@@ -116,6 +116,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** The grid has been laid out and focused since the last resume; the card prompt waits for this. */
     private boolean tilesReady;
     private Dialog cardPrompt;
+    private Dialog airplayDialog;
     /** Set when a decision could not be saved: no more prompts until the next resume, instead of asking in a loop. */
     private boolean promptsPaused;
     /** The Inputs or Module cards dropdown while one is open, so onPause can close it. */
@@ -457,6 +458,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         handler.removeCallbacks(minuteTick);
         // Nothing of ours stays on screen over another app; an undecided prompt simply returns next time.
         if (cardPrompt != null) cardPrompt.dismiss();
+        if (airplayDialog != null) airplayDialog.dismiss();
         if (openPopup != null) openPopup.dismiss();
     }
 
@@ -599,6 +601,38 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (!glassShown) return;
         glassShown = false;
         glass.animate().alpha(0f).setDuration(160).start();
+    }
+
+    private static final String AIRPLAY_LAUNCH = "com.amazon.airplaydaemon.AIRPLAY_LAUNCH";
+
+    /** AirPlay receives in the background; opening its setup screen is only needed to change settings. */
+    @Override
+    public void onAirPlaySelected() {
+        if (airplayDialog != null) return;
+        String name = Settings.Global.getString(getContentResolver(), "device_name");
+        if (name == null || name.trim().isEmpty()) name = getString(R.string.airplay_tv_fallback);
+        View panel = getLayoutInflater().inflate(R.layout.dialog_airplay, root, false);
+        ((TextView) panel.findViewById(R.id.airplayInstructions)).setText(getString(R.string.airplay_instructions, name));
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(panel);
+        panel.findViewById(R.id.airplayDone).setOnClickListener(v -> dialog.dismiss());
+        panel.findViewById(R.id.airplaySettings).setOnClickListener(v -> {
+            dialog.dismiss();
+            // AirPlay's always-running daemon opens its settings screen on this unprotected broadcast, in its
+            // own task, so Back returns here instead of to Amazon's Settings.
+            sendBroadcast(new Intent(AIRPLAY_LAUNCH));
+        });
+        airplayDialog = dialog;
+        dialog.setOnDismissListener(d -> airplayDialog = null);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.65f);
+        }
+        dialog.show();
+        if (window != null) window.setLayout((int) (500 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        panel.findViewById(R.id.airplayDone).requestFocus();
     }
 
     // ---- navigation ------------------------------------------------------------------------------
