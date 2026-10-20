@@ -1,0 +1,26 @@
+# Amazon Fire TV AFTHY7ABBA (ginza). Batch 2: tutorials, notices and unused Amazon apps.
+# Apply: tools\disable.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch2-apps-tutorials.txt
+# Undo:  tools\restore.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch2-apps-tutorials.txt -Stock com.amazon.tv.launcher
+#
+# Kept on purpose: Alexa, OTA updates, AirPlay, Miracast, DIAL/whisperplay casting, all streaming apps,
+# Live TV, settings, quick settings, the stock launcher and the keyboard.
+
+# Tutorials and notices
+com.amazon.storm.lightning.tutorial
+com.amazon.tmm.tutorial
+com.amazon.systemnotices
+com.amazon.tv.releasenotes
+com.amazon.tv.support
+com.amazon.wifilocker                  # saves Wi-Fi passwords to the Amazon cloud
+com.amazon.tahoe                       # Amazon Kids / FreeTime
+
+# Amazon apps not used
+com.amazon.bueller.music
+com.amazon.bueller.photos
+com.amazon.tv.localgallery
+com.amazon.gamehub
+com.amazon.minitv.android.app
+com.amazon.naatyam
+com.amazon.cloud9                      # Silk browser
+com.amazon.tv.website_launcher
+com.amazon.smarthomemapviewapp        # Alexa Smart Home dashboard tile (removed at owner's request)

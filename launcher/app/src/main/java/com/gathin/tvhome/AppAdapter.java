@@ -42,6 +42,10 @@ import java.util.Set;
  */
 public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
 
+    /** Fire OS Appstore, and the action that opens its standalone store (Search, Library, Games, Categories). */
+    private static final String FIRE_APPSTORE = "com.amazon.venezia";
+    private static final String FIRE_APPSTORE_STANDALONE = "com.amazon.venezia.ade.FEATURED_LAUNCH";
+
     interface TileListener {
         void onTileFocused(int position, View card);
 
@@ -137,11 +141,20 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         Map<String, Cards.Card> cardByPkg = new HashMap<>();
         for (Cards.Card c : cards) cardByPkg.put(c.pkg, c);
         List<Entry> fresh = new ArrayList<>();
+        // One tile per app: some packages expose several leanback activities (Fire OS AirPlay has three,
+        // MediaTek's operator app over a dozen). Keep the one the package itself launches with.
+        Set<String> added = new HashSet<>();
         for (ResolveInfo ri : found) {
             if (ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
-            if (pkg.equals(ctx.getPackageName()) || hidden.contains(pkg)) continue;
+            if (pkg.equals(ctx.getPackageName()) || hidden.contains(pkg) || added.contains(pkg)) continue;
+            // A tile this launcher may not start is a dead tile (Fire OS AirPlay needs an Amazon permission).
+            String perm = ri.activityInfo.permission;
+            if (perm != null && ctx.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) continue;
             ComponentName component = new ComponentName(pkg, ri.activityInfo.name);
+            Intent main = pm.getLeanbackLaunchIntentForPackage(pkg);
+            if (main != null && main.getComponent() != null && !main.getComponent().equals(component)) continue;
+            added.add(pkg);
             Cards.Card card = cardByPkg.get(pkg);
             if (card != null && !card.component.equals(component)) continue;   // the card stands in for this tile
             Drawable banner = ri.activityInfo.loadBanner(pm);
@@ -152,6 +165,15 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             } else {
                 fresh.add(new Entry(String.valueOf(ri.loadLabel(pm)), component, banner, icon));
             }
+        }
+        // Fire OS: the Appstore declares only a phone-style LAUNCHER entry, so the leanback query misses it.
+        for (String pkg : HomeKeyService.AMAZON_HOME_HOSTED) {
+            if (added.contains(pkg) || hidden.contains(pkg)) continue;
+            Intent main = pm.getLaunchIntentForPackage(pkg);
+            ResolveInfo ri = main == null ? null : pm.resolveActivity(main, 0);
+            if (ri == null || ri.activityInfo == null) continue;
+            fresh.add(new Entry(String.valueOf(ri.loadLabel(pm)), main.getComponent(),
+                    ri.activityInfo.applicationInfo.loadBanner(pm), ri.loadIcon(pm)));
         }
         Collections.sort(fresh, (a, b) -> {
             int fa = favourites.indexOf(a.pkg), fb = favourites.indexOf(b.pkg);
@@ -239,6 +261,18 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return;
         }
+        if (FIRE_APPSTORE.equals(e.pkg)) {
+            // The Appstore's own full-screen store. Its launcher entry instead opens a tab inside Amazon's home,
+            // where Home only swaps tabs, so leaving takes Fire OS about two seconds and shows Amazon's home.
+            try {
+                ctx.startActivity(new Intent(FIRE_APPSTORE_STANDALONE).setPackage(FIRE_APPSTORE)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                return;
+            } catch (Exception ignored) {
+                // Older Appstore without it: fall back to the launcher entry below.
+            }
+        }
+        if (Arrays.asList(HomeKeyService.AMAZON_HOME_HOSTED).contains(e.pkg)) HomeKeyService.allowAmazonLauncherBriefly();
         Intent i = new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
                 .setComponent(e.component)

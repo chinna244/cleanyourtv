@@ -14,6 +14,10 @@
     <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
          apps that declare a module card (docs/specs/card.md). -->
     <queries>
+        <!-- Fire OS settings grid, opened by component from the Settings pill. -->
+        <package android:name="com.amazon.tv.launcher" />
+        <!-- Fire OS Appstore: phone-style launcher entry only, added as a tile by AppAdapter. -->
+        <package android:name="com.amazon.venezia" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
@@ -53,6 +57,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Full-screen HDMI / AV player for TVs whose own input player is locked (Fire OS). -->
+        <activity
+            android:name=".HdmiActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <activity
             android:name=".HomeSettingsActivity"
             android:exported="false"

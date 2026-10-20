@@ -1,0 +1,19 @@
+# Amazon Fire TV AFTHY7ABBA (ginza). Batch 3: background services that fill the cached-app slots,
+# so YouTube, Netflix, Prime and Hulu stay warm. Owner does not use Live TV.
+# Apply: tools\disable.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch3-cache-hogs.txt
+# Undo:  tools\restore.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch3-cache-hogs.txt -Stock com.amazon.tv.launcher
+#
+# Also raised the cached-app limit (Android 11 reads it from device_config, not activity_manager_constants):
+#   device_config put activity_manager max_cached_processes 16      (stock: 8; undo: device_config delete activity_manager max_cached_processes)
+
+com.amazon.prism.android.service       # content/recommendation sync
+com.amazon.providers.tv                # Amazon channel/program database (Live TV)
+com.android.providers.tv               # Android TV channel database (Live TV)
+com.amazon.tv.livetv                   # Live TV
+# com.amazon.device.messaging          # PROTECTED: Fire OS refused disable
+
+# Speech engines: Apple's AirPlay app reads its screen aloud whenever accessibility is on, and the
+# Home redirect (HomeKeyService) needs accessibility on. Without an engine AirPlay stays quiet.
+# Side effect: VoiceView and any other app speech go silent too.
+com.ivona.tts.oem                      # IVONA TTS
+com.svox.pico                          # Pico TTS

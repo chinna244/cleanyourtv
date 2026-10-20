@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.ChangedPackages;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
@@ -74,6 +75,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String liveTvPkg;
     private String liveTvAction;
     private String inputAction;
+    /** Fire OS: its HDMI player needs an Amazon-signature permission, so inputs play in HdmiActivity. */
+    private boolean playInputsHere;
     private String sourcePanelService;
     private String sourcePanelAction;
 
@@ -85,6 +88,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private TextView heroName;
     private GradientDrawable ambientGlow;
     private int ambientColor;
+    private boolean ambientShown;
     private boolean heroShown;
     private TextView greeting;
     private View btnInputs;
@@ -184,6 +188,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         liveTvPkg = cfg.liveTvPackage;
         liveTvAction = cfg.liveTvAction;
         inputAction = cfg.inputAction;
+        playInputsHere = "Amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER);
         sourcePanelService = cfg.sourcePanelService;
         sourcePanelAction = cfg.sourcePanelAction;
 
@@ -275,7 +280,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             open(new Intent(Settings.ACTION_WIFI_SETTINGS));
             return true;
         });
-        btnSettings.setOnClickListener(v -> open(new Intent(Settings.ACTION_SETTINGS)));
+        btnSettings.setOnClickListener(v -> open(settingsIntent()));
         btnSettings.setOnLongClickListener(v -> {
             if (!moduleCards) return false;   // off: a long press does nothing, as before the feature
             showModuleCards();
@@ -355,13 +360,31 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         } else {
             registerReceiver(packageReceiver, packageFilter);
         }
-        tilesReady = false;
         promptsPaused = false;
-        reloadApps(true);
+        // Coming back from an app is the common case and must be instant: rebuild the tiles only when
+        // packages changed while we were away (the receiver is off then), otherwise keep what is on screen.
+        if (packagesChangedSinceLastLoad()) {
+            tilesReady = false;
+            reloadApps(true);
+        } else {
+            tilesReady = true;
+        }
         updateGreeting();
         updateWifiLabel();
         updateInputsButton();
         handler.postDelayed(minuteTick, MINUTE_MS);
+    }
+
+    /** Package-manager sequence number at the last tile load; -1 before the first. */
+    private int packageSequence = -1;
+
+    /** True on the first call and whenever an app was installed, removed, updated, enabled or disabled since. */
+    private boolean packagesChangedSinceLastLoad() {
+        ChangedPackages changed = getPackageManager().getChangedPackages(Math.max(packageSequence, 0));
+        boolean first = packageSequence < 0;
+        if (changed != null) packageSequence = changed.getSequenceNumber();
+        else if (first) packageSequence = 0;
+        return first || changed != null;
     }
 
     /** Rebuilds the tiles (and the module cards), then puts focus back where it was. */
@@ -375,6 +398,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             glass.setAlpha(0f);
             heroShown = false;
             heroName.setAlpha(0f);
+            ambientShown = false;
             ambient.setAlpha(0f);
         }
         reloadTiles();
@@ -502,7 +526,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (Math.abs(dy) > 1) grid.smoothScrollBy(0, dy);
             showHero(position, r.top - dy);
         } else {
-            hideHero();
+            // Grid: the tile shows its own name, so only the glow follows it.
+            hideHeroName();
+            showAmbient(adapter.ambientColorAt(position));
             // Scroll just enough so the whole glass (not only the tile) is visible.
             Rect want = new Rect(0, -(int) pad * 2, item.getWidth(), item.getHeight() + (int) pad);
             grid.requestChildRectangleOnScreen(item, want, false);
@@ -522,8 +548,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             heroName.setY(y);
             heroName.setTranslationX(0f);
             heroName.animate().alpha(1f).setDuration(260).start();
-            setAmbient(color);
-            ambient.animate().alpha(1f).setDuration(600).start();
             heroShown = true;
         } else if (changed) {
             heroName.animate().alpha(0f).translationX(-12 * density).setDuration(120).withEndAction(() -> {
@@ -532,14 +556,23 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 heroName.setTranslationX(12 * density);
                 heroName.animate().alpha(1f).translationX(0f).setDuration(200).start();
             }).start();
-            if (color != ambientColor) {
-                ambient.animate().alpha(0.35f).setDuration(200).withEndAction(() -> {
-                    setAmbient(color);
-                    ambient.animate().alpha(1f).setDuration(500).start();
-                }).start();
-            }
         } else {
             heroName.setY(y);
+        }
+        showAmbient(color);
+    }
+
+    /** The glow behind the screen in the focused app's colour, for dock and grid tiles alike. */
+    private void showAmbient(int color) {
+        if (!ambientShown) {
+            setAmbient(color);
+            ambient.animate().alpha(1f).setDuration(600).start();
+            ambientShown = true;
+        } else if (color != ambientColor) {
+            ambient.animate().alpha(0.35f).setDuration(200).withEndAction(() -> {
+                setAmbient(color);
+                ambient.animate().alpha(1f).setDuration(500).start();
+            }).start();
         }
     }
 
@@ -550,10 +583,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void hideHero() {
+        hideHeroName();
+        if (!ambientShown) return;
+        ambientShown = false;
+        ambient.animate().alpha(0f).setDuration(300).start();
+    }
+
+    private void hideHeroName() {
         if (!heroShown) return;
         heroShown = false;
         heroName.animate().alpha(0f).setDuration(160).start();
-        ambient.animate().alpha(0f).setDuration(300).start();
     }
 
     private void hideGlass() {
@@ -733,6 +772,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
     }
 
+    /** Fire OS routes ACTION_SETTINGS through its own home screen first, which the Home redirect would
+     *  bounce; its settings grid opens directly by component. */
+    private Intent settingsIntent() {
+        if (playInputsHere) {
+            Intent fire = new Intent("amazon.intent.action.MAINSETTINGS")
+                    .setClassName("com.amazon.tv.launcher", "com.amazon.tv.launcher.ui.MainSettingsActivity");
+            if (getPackageManager().resolveActivity(fire, 0) != null) return fire;
+        }
+        return new Intent(Settings.ACTION_SETTINGS);
+    }
+
     private void open(Intent i) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
@@ -746,6 +796,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      *  which the Live TV app handles; where nothing takes that, the configured `input_action` is sent
      *  with the same URI instead (XGIMI's HDMI player only answers com.xgimi.action.hdmiPlayer). */
     private void openInput(String inputId) {
+        if (playInputsHere) {
+            open(new Intent(this, HdmiActivity.class).putExtra(HdmiActivity.EXTRA_INPUT_ID, inputId));
+            return;
+        }
         Uri uri = TvContract.buildChannelUriForPassthroughInput(inputId);
         Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.cursor.item/channel")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

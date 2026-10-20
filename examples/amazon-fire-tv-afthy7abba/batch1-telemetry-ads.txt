@@ -1,0 +1,28 @@
+# Amazon Fire TV AFTHY7ABBA (ginza), Fire OS / Android 11 (SDK 30), build RS8180.3729N. Batch 1: telemetry and ads.
+# Apply: tools\disable.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch1-telemetry-ads.txt
+# Undo:  tools\restore.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch1-telemetry-ads.txt -Stock com.amazon.tv.launcher
+
+# Telemetry, ACR and analytics
+com.amazon.tv.acr                      # Automatic Content Recognition (viewing habits)
+# PROTECTED (refused): com.amazon.device.metrics
+com.amazon.device.telemetry.emitter
+# PROTECTED (refused): com.amazon.client.metrics
+com.amazon.client.metrics.api
+# PROTECTED (refused): com.amazon.device.logmanager
+com.amazon.dp.logger
+com.amazon.perfcollection
+com.amazon.perfc
+com.amazon.wirelessmetrics.service
+# PROTECTED (refused): com.amazon.device.crashmanager
+com.amazon.hybridadidservice           # advertising ID
+# PROTECTED (refused): com.fireos.usagestats.proxy
+com.amazon.audiolatencymeasurer
+
+# Sponsored ads, shopping and home screen recommendations
+# PROTECTED (refused): com.amazon.ftvads.deeplinking
+com.amazon.media.recommendations
+com.amazon.tv.democontent.provider
+com.amazon.sneakpeek                   # autoplaying previews on the home screen
+com.amazon.shoptv.client
+# PROTECTED (refused): com.amazon.tv.csapp
+com.amazon.providers.contentsupport
