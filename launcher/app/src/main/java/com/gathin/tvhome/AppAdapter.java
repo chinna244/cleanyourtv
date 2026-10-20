@@ -176,8 +176,9 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             Intent main = pm.getLaunchIntentForPackage(pkg);
             ResolveInfo ri = main == null ? null : pm.resolveActivity(main, 0);
             if (ri == null || ri.activityInfo == null) continue;
-            fresh.add(new Entry(String.valueOf(ri.loadLabel(pm)), main.getComponent(),
-                    ri.activityInfo.applicationInfo.loadBanner(pm), ri.loadIcon(pm)));
+            Drawable banner = ri.activityInfo.applicationInfo.loadBanner(pm);
+            if (banner == null && FIRE_APPSTORE.equals(pkg)) banner = new AppstoreBanner();   // it has only a phone icon
+            fresh.add(new Entry(String.valueOf(ri.loadLabel(pm)), main.getComponent(), banner, ri.loadIcon(pm)));
         }
         Collections.sort(fresh, (a, b) -> {
             int fa = favourites.indexOf(a.pkg), fb = favourites.indexOf(b.pkg);
@@ -305,6 +306,14 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
     /** Stable key for the app at a position (its component), or null. */
     String keyAt(int position) {
         return position >= 0 && position < items.size() ? items.get(position).component.flattenToShortString() : null;
+    }
+
+    /** True when a tile (or a card) of this package is shown. */
+    boolean hasPackage(String pkg) {
+        for (Entry e : items) {
+            if (e.pkg.equals(pkg)) return true;
+        }
+        return false;
     }
 
     /** Position of the app with this key, or -1 when it is gone. */

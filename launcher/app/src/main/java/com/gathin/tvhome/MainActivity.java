@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ChangedPackages;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
@@ -33,9 +34,11 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.animation.AnimationUtils;
@@ -57,6 +60,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashSet;
@@ -356,6 +360,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onResume() {
         super.onResume();
+        HomeKeyService.setLauncherInFront(true);
+        liftCoverAfterFirstFrame();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(packageReceiver, packageFilter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -364,9 +370,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         promptsPaused = false;
         // Coming back from an app is the common case and must be instant: rebuild the tiles only when
         // packages changed while we were away (the receiver is off then), otherwise keep what is on screen.
+        boolean firstLoad = packageSequence < 0;
         if (packagesChangedSinceLastLoad()) {
             tilesReady = false;
-            reloadApps(true);
+            reloadApps(firstLoad);   // the entry animation only on the first load, not on every return
         } else {
             tilesReady = true;
         }
@@ -376,16 +383,43 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         handler.postDelayed(minuteTick, MINUTE_MS);
     }
 
+    /**
+     * HomeKeyService covers Amazon's home with black until this launcher is back; tell it once our first
+     * frame after this resume has gone out (the frame callback runs at the vsync after that draw).
+     */
+    private void liftCoverAfterFirstFrame() {
+        ViewTreeObserver vto = root.getViewTreeObserver();
+        vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                Choreographer.getInstance().postFrameCallback(t -> HomeKeyService.launcherDrawn());
+                return true;
+            }
+        });
+    }
+
     /** Package-manager sequence number at the last tile load; -1 before the first. */
     private int packageSequence = -1;
 
-    /** True on the first call and whenever an app was installed, removed, updated, enabled or disabled since. */
+    /**
+     * True on the first call and whenever an app this launcher shows (or could show) was installed,
+     * removed, updated, enabled or disabled since. Fire OS's own services change their components all
+     * the time; rebuilding the tiles for those made every return from an app fade the tiles in again.
+     */
     private boolean packagesChangedSinceLastLoad() {
         ChangedPackages changed = getPackageManager().getChangedPackages(Math.max(packageSequence, 0));
         boolean first = packageSequence < 0;
         if (changed != null) packageSequence = changed.getSequenceNumber();
         else if (first) packageSequence = 0;
-        return first || changed != null;
+        if (first) return true;
+        if (changed == null) return false;
+        PackageManager pm = getPackageManager();
+        for (String pkg : changed.getPackageNames()) {
+            if (adapter.hasPackage(pkg) || pm.getLeanbackLaunchIntentForPackage(pkg) != null
+                    || Arrays.asList(HomeKeyService.AMAZON_HOME_HOSTED).contains(pkg)) return true;
+        }
+        return false;
     }
 
     /** Rebuilds the tiles (and the module cards), then puts focus back where it was. */
@@ -454,6 +488,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onPause() {
         super.onPause();
+        HomeKeyService.setLauncherInFront(false);
+        handler.removeCallbacks(airplayCheck);
         unregisterReceiver(packageReceiver);
         handler.removeCallbacks(minuteTick);
         // Nothing of ours stays on screen over another app; an undecided prompt simply returns next time.
@@ -604,6 +640,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private static final String AIRPLAY_LAUNCH = "com.amazon.airplaydaemon.AIRPLAY_LAUNCH";
+    /** AirPlay's daemon takes up to about 2 s to open its screen; still here after this means it is not running. */
+    private static final long AIRPLAY_OPEN_MS = 5000;
+    /** Cancelled in onPause, so it only fires while this launcher is still in front. */
+    private final Runnable airplayCheck = () -> Toast.makeText(this, R.string.airplay_not_opened, Toast.LENGTH_LONG).show();
 
     /** AirPlay receives in the background; opening its setup screen is only needed to change settings. */
     @Override
@@ -622,6 +662,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // AirPlay's always-running daemon opens its settings screen on this unprotected broadcast, in its
             // own task, so Back returns here instead of to Amazon's Settings.
             sendBroadcast(new Intent(AIRPLAY_LAUNCH));
+            handler.postDelayed(airplayCheck, AIRPLAY_OPEN_MS);
         });
         airplayDialog = dialog;
         dialog.setOnDismissListener(d -> airplayDialog = null);

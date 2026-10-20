@@ -6,4 +6,5 @@
     android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="true"
     android:notificationTimeout="0"
+    android:packageNames="com.amazon.tv.launcher,com.gathin.tvhome"
     android:description="@string/home_key_description" />

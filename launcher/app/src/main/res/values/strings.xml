@@ -51,4 +51,6 @@
     <string name="airplay_settings">AirPlay Settings</string>
     <string name="airplay_close">Done</string>
     <string name="airplay_tv_fallback">your TV</string>
+    <string name="airplay_not_opened">AirPlay did not open. Restart the TV and try again.</string>
+    <string name="hdmi_no_signal">No signal</string>
 </resources>

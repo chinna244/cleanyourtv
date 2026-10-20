@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
@@ -53,24 +54,67 @@ public class HomeKeyService extends AccessibilityService {
         graceUntil = SystemClock.uptimeMillis() + GRACE_MS;
     }
 
+    private static volatile HomeKeyService instance;
+    /** MainActivity is resumed. Amazon reports its home again after this launcher is back; those are stale. */
+    private static volatile boolean launcherInFront;
+
+    /** Called by MainActivity from onResume and onPause. */
+    static void setLauncherInFront(boolean inFront) {
+        launcherInFront = inFront;
+    }
+
+    /** Called by MainActivity once its first frame after a resume is on screen: the cover can go. */
+    static void launcherDrawn() {
+        HomeKeyService s = instance;
+        if (s != null) s.handler.postDelayed(s.hideCover, COVER_AFTER_DRAW_MS);
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /**
+     * Reading another app's screen waits for that app's main thread. Amazon's home is busy for up to a
+     * second after Home, and this service shares its main thread with MainActivity, so reading there kept
+     * this launcher from drawing (and the cover up) until Amazon answered. All reads run here instead.
+     */
+    private HandlerThread readerThread;
+    private Handler reader;
     private final Runnable check = this::bounceIfFireHome;
+    private final Runnable requestCheck = this::requestCheck;
+    private final Runnable cancelCheck = this::cancelCheck;
+    /** Class of Amazon's launcher activity last in front; its home tab can only be in its home activity. */
+    private volatile String fireActivity;
 
     private static final String TAG = "HomeKeyService";
     /** Black like the launcher's window background; hides Amazon's home while this launcher comes back. */
     private View cover;
-    /** Our first frame is drawn shortly after our window appears; lift the cover after that. */
+    /** After our first frame is out: time for Fire OS to put the window on screen before the cover goes. */
+    private static final long COVER_AFTER_DRAW_MS = 50;
+    /** Fallback when MainActivity's first-frame call does not come: lift this long after its window appears. */
     private static final long COVER_LIFT_MS = 120;
     /** Never leave the screen black if this launcher does not come back (it crashed, or Fire OS refused). */
     private static final long COVER_MAX_MS = 2500;
+    /** Amazon reports its home twice per Home press, 300-500 ms apart; one bounce covers both. */
+    private static final long BOUNCE_REPEAT_MS = 1500;
+    private long bounceAt;
     private final Runnable hideCover = this::hideCover;
+    // Reader thread only.
     private boolean checkPending;
     private int retries;
     private static final int MAX_RETRIES = 5;
 
     @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        readerThread = new HandlerThread(TAG);
+        readerThread.start();
+        reader = new Handler(readerThread.getLooper());
+        instance = this;
+    }
+
+    @Override
     public boolean onUnbind(Intent intent) {
+        instance = null;
         hideCover();
+        if (readerThread != null) readerThread.quitSafely();
         return super.onUnbind(intent);
     }
 
@@ -78,7 +122,8 @@ public class HomeKeyService extends AccessibilityService {
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         if (code != KeyEvent.KEYCODE_ALL_APPS && code != KeyEvent.KEYCODE_HOME) return false;
-        if (event.getAction() == KeyEvent.ACTION_DOWN) showCover();
+        // Already home: no new window would lift a cover, so don't show one.
+        if (event.getAction() == KeyEvent.ACTION_DOWN && !launcherInFront) showCover();
         if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) goHome();
         return true;
     }
@@ -87,44 +132,72 @@ public class HomeKeyService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         CharSequence pkg = event.getPackageName();
         if (pkg == null) return;
+        boolean stateChanged = event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
         // The cover is a window of this package too, so wait for the launcher's own activity.
-        if (cover != null && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                && getPackageName().contentEquals(pkg)
+        if (cover != null && stateChanged && getPackageName().contentEquals(pkg)
                 && MainActivity.class.getName().contentEquals(String.valueOf(event.getClassName()))) {
             handler.removeCallbacks(hideCover);
             handler.postDelayed(hideCover, COVER_LIFT_MS);
         }
-        if (!FIRE_LAUNCHER.contentEquals(pkg)) return;
+        if (!FIRE_LAUNCHER.contentEquals(pkg) || reader == null) return;
+        CharSequence cls = event.getClassName();
+        // Popups inside Amazon's launcher report view classes; only activities say which screen is in front.
+        if (stateChanged && cls != null && cls.toString().endsWith("Activity")) fireActivity = cls.toString();
         // Fast path: Amazon's home activity just came to the front (Home from an app, HDMI, Settings, boot).
         // Leave at once so it is on screen as briefly as possible. Opening the Appstore also lands here, so
         // the grace period lets that through and the tree check below takes over.
-        CharSequence cls = event.getClassName();
-        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && cls != null
-                && cls.toString().contains("HomeActivity") && SystemClock.uptimeMillis() >= graceUntil) {
-            handler.removeCallbacks(check);
-            checkPending = false;
-            showCover();
-            goHome();
+        if (stateChanged && cls != null && isHome(cls) && SystemClock.uptimeMillis() >= graceUntil) {
+            reader.post(cancelCheck);
+            bounce();
             return;
         }
+        // A bounce is under way, we are back, or Amazon is showing Settings (no home tab there).
+        if (cover != null || launcherInFront || !isHome(fireActivity)) return;
+        reader.post(requestCheck);
+    }
+
+    /** Amazon's home activity; null (nothing seen yet, e.g. right after boot) counts as home. */
+    private static boolean isHome(CharSequence cls) {
+        return cls == null || cls.toString().contains("HomeActivity");
+    }
+
+    /** Covers Amazon's home and comes back here, once per Home press. Main thread. */
+    private void bounce() {
+        long now = SystemClock.uptimeMillis();
+        if (launcherInFront || cover != null && now - bounceAt < BOUNCE_REPEAT_MS) return;
+        bounceAt = now;
+        showCover();
+        goHome();
+    }
+
+    // ---- reader thread ---------------------------------------------------------------------------
+
+    private void requestCheck() {
         // Amazon's home animates constantly (autoplaying banner), so a debounce would never fire:
         // look at most once per CHECK_DELAY_MS instead.
         if (checkPending) return;
         retries = 0;
         checkPending = true;
-        handler.postDelayed(check, CHECK_DELAY_MS);
+        reader.postDelayed(check, CHECK_DELAY_MS);
+    }
+
+    private void cancelCheck() {
+        reader.removeCallbacks(check);
+        checkPending = false;
     }
 
     private void bounceIfFireHome() {
         checkPending = false;
+        if (launcherInFront) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || !FIRE_LAUNCHER.contentEquals(root.getPackageName())) {
             // Amazon's launcher sent the event but another window is still active (Home pressed in an app or
-            // in Settings): look again shortly instead of waiting for its next event.
+            // in Settings): look again shortly instead of waiting for its next event. Not once we are back.
+            boolean ours = root != null && getPackageName().contentEquals(root.getPackageName());
             if (root != null) root.recycle();
-            if (retries++ < MAX_RETRIES) {
+            if (!ours && retries++ < MAX_RETRIES) {
                 checkPending = true;
-                handler.postDelayed(check, CHECK_DELAY_MS);
+                reader.postDelayed(check, CHECK_DELAY_MS);
             }
             return;
         }
@@ -132,18 +205,21 @@ public class HomeKeyService extends AccessibilityService {
         try {
             // The nav tab ids are Compose test tags, which the id lookup does not find, so walk the tree.
             if (hasViewId(root, FIRE_HOME_TAB, 0) && SystemClock.uptimeMillis() >= graceUntil) {
-                showCover();
-                goHome();
+                handler.post(this::bounce);
                 return;
             }
-            // Amazon's launcher is in front (Appstore, Settings, or the grace period): keep looking, since
-            // switching tabs inside it may send no further events.
-            checkPending = true;
-            handler.postDelayed(check, POLL_MS);
+            // Amazon's home activity is in front (the Appstore inside it, or the grace period): keep looking,
+            // since switching tabs inside it may send no further events. Its Settings has no home tab.
+            if (isHome(fireActivity)) {
+                checkPending = true;
+                reader.postDelayed(check, POLL_MS);
+            }
         } finally {
             root.recycle();
         }
     }
+
+    // ---- main thread -----------------------------------------------------------------------------
 
     /** Finds a view id anywhere near the top of the tree. The nav sits near the top. */
     private static boolean hasViewId(AccessibilityNodeInfo node, String id, int depth) {
