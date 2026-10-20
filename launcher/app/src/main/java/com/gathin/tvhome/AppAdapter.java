@@ -163,6 +163,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             if (card != null && !card.component.equals(component)) continue;   // the card stands in for this tile
             Drawable banner = ri.activityInfo.loadBanner(pm);
             if (banner == null) banner = ri.activityInfo.applicationInfo.loadBanner(pm);
+            if (pkg.equals(HomeKeyService.FIRE_AIRPLAY)) banner = new AirPlayBanner();   // its own is tiny text on black
             Drawable icon = ri.loadIcon(pm);
             if (card != null) {
                 fresh.add(new Entry(Entry.CARD, card.label, component, banner, icon, card.caption, card.accent));
