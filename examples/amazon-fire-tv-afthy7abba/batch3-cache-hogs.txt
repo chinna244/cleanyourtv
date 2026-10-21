@@ -8,7 +8,7 @@
 
 com.amazon.prism.android.service       # content/recommendation sync
 com.amazon.providers.tv                # Amazon channel/program database (Live TV)
-com.android.providers.tv               # Android TV channel database (Live TV)
+# com.android.providers.tv             # KEEP: Hulu crashes ~9 s after launch without it (Unknown URL content://android.media.tv/channel)
 com.amazon.tv.livetv                   # Live TV
 # com.amazon.device.messaging          # PROTECTED: Fire OS refused disable
 
