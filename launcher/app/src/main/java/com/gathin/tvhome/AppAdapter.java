@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
@@ -53,6 +54,9 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         boolean onTileVerticalKey(int position, int keyCode);
 
         void onAirPlaySelected();
+
+        /** The remote's Menu key on a tile. */
+        void onTileMenu(int position);
     }
 
     static final class Entry {
@@ -119,6 +123,9 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
     private final Set<String> hidden;
     private final boolean showHomeSettings;
     private final List<Entry> items = new ArrayList<>();
+    /** Apps hidden with the Menu key ("hidden"), and how often each app was opened from a tile ("opens.<pkg>"). */
+    private final SharedPreferences prefs;
+    private static final String PREF_HIDDEN = "hidden", PREF_OPENS = "opens.";
 
     AppAdapter(Context ctx, TileListener listener, int dockSize, Config cfg) {
         this.ctx = ctx;
@@ -127,6 +134,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         this.favourites = cfg.dockApps;
         this.hidden = new HashSet<>(cfg.hiddenApps);
         this.showHomeSettings = cfg.showHomeSettingsShortcut;
+        this.prefs = ctx.getSharedPreferences("tiles", Context.MODE_PRIVATE);
         // Tiles keep their identity across reload(), so a focused tile stays on its app instead of
         // its view being rebound to whatever app now sits in that slot.
         setHasStableIds(true);
@@ -142,6 +150,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         List<ResolveInfo> found = pm.queryIntentActivities(probe, 0);
         Map<String, Cards.Card> cardByPkg = new HashMap<>();
         for (Cards.Card c : cards) cardByPkg.put(c.pkg, c);
+        Set<String> hidden = new HashSet<>(this.hidden);
+        hidden.addAll(userHidden());
         List<Entry> fresh = new ArrayList<>();
         // One tile per app: some packages expose several leanback activities (Fire OS AirPlay has three,
         // MediaTek's operator app over a dozen). Keep the one the package itself launches with.
@@ -181,18 +191,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             if (banner == null && FIRE_APPSTORE.equals(pkg)) banner = new AppstoreBanner();   // it has only a phone icon
             fresh.add(new Entry(String.valueOf(ri.loadLabel(pm)), main.getComponent(), banner, ri.loadIcon(pm)));
         }
-        Collections.sort(fresh, (a, b) -> {
-            int fa = favourites.indexOf(a.pkg), fb = favourites.indexOf(b.pkg);
-            if (fa >= 0 || fb >= 0) {
-                if (fa < 0) return 1;
-                if (fb < 0) return -1;
-                return Integer.compare(fa, fb);
-            }
-            // Cards come right after the configured dock apps, before the alphabetical grid.
-            boolean ca = a.kind == Entry.CARD, cb = b.kind == Entry.CARD;
-            if (ca != cb) return ca ? -1 : 1;
-            return a.label.compareToIgnoreCase(b.label);
-        });
+        Collections.sort(fresh, this::compare);
         // Optional "Default home" tile (config.xml), only when this TV actually has a home-screen picker.
         if (showHomeSettings
                 && pm.resolveActivity(new Intent(Settings.ACTION_HOME_SETTINGS), 0) != null) {
@@ -203,6 +202,69 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         items.clear();
         items.addAll(fresh);
         notifyDataSetChanged();
+    }
+
+    /** Dock apps in their configured order, then cards, then the most opened apps first, then A to Z. */
+    private int compare(Entry a, Entry b) {
+        int fa = favourites.indexOf(a.pkg), fb = favourites.indexOf(b.pkg);
+        if (fa >= 0 || fb >= 0) {
+            if (fa < 0) return 1;
+            if (fb < 0) return -1;
+            return Integer.compare(fa, fb);
+        }
+        boolean ca = a.kind == Entry.CARD, cb = b.kind == Entry.CARD;
+        if (ca != cb) return ca ? -1 : 1;
+        // The "Default home" tile stays last.
+        boolean sa = a.kind == Entry.HOME_SETTINGS, sb = b.kind == Entry.HOME_SETTINGS;
+        if (sa != sb) return sa ? 1 : -1;
+        int opens = Integer.compare(opens(b.pkg), opens(a.pkg));
+        return opens != 0 ? opens : a.label.compareToIgnoreCase(b.label);
+    }
+
+    private int opens(String pkg) {
+        return prefs.getInt(PREF_OPENS + pkg, 0);
+    }
+
+    /**
+     * Puts the most opened apps first. Call while this launcher is out of sight (an app was just opened from it),
+     * so tiles never move under the viewer's eyes. True when the order changed.
+     */
+    boolean resortByUse() {
+        List<Entry> sorted = new ArrayList<>(items);
+        Collections.sort(sorted, this::compare);
+        if (sorted.equals(items)) return false;
+        items.clear();
+        items.addAll(sorted);
+        notifyDataSetChanged();
+        return true;
+    }
+
+    private Set<String> userHidden() {
+        return prefs.getStringSet(PREF_HIDDEN, Collections.emptySet());
+    }
+
+    /** Hides the app's tile (the Menu key); undone with {@link #showHiddenApps()}. */
+    void hide(String pkg) {
+        Set<String> set = new HashSet<>(userHidden());
+        set.add(pkg);
+        prefs.edit().putStringSet(PREF_HIDDEN, set).apply();
+    }
+
+    int hiddenCount() {
+        return userHidden().size();
+    }
+
+    void showHiddenApps() {
+        prefs.edit().remove(PREF_HIDDEN).apply();
+    }
+
+    String packageAt(int position) {
+        return position >= 0 && position < items.size() ? items.get(position).pkg : null;
+    }
+
+    /** True for a tile the Menu key may hide: an app, not the "Default home" shortcut. */
+    boolean canHide(int position) {
+        return position >= 0 && position < items.size() && items.get(position).kind != Entry.HOME_SETTINGS;
     }
 
     @NonNull
@@ -269,6 +331,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         }
         if (HomeKeyService.FIRE_AIRPLAY.equals(e.pkg)) {
             if (listener != null) listener.onAirPlaySelected();
+            countOpen(e.pkg);   // its panel is how AirPlay is used from here
             return;
         }
         if (FIRE_APPSTORE.equals(e.pkg)) {
@@ -277,6 +340,7 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             try {
                 ctx.startActivity(new Intent(FIRE_APPSTORE_STANDALONE).setPackage(FIRE_APPSTORE)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                countOpen(e.pkg);
                 return;
             } catch (Exception ignored) {
                 // Older Appstore without it: fall back to the launcher entry below.
@@ -289,9 +353,14 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
             ctx.startActivity(i);
+            countOpen(e.pkg);
         } catch (Exception ex) {
             Toast.makeText(ctx, ctx.getString(R.string.cant_open, e.label), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void countOpen(String pkg) {
+        prefs.edit().putInt(PREF_OPENS + pkg, opens(pkg) + 1).apply();
     }
 
     @Override
@@ -412,6 +481,13 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
 
             card.setOnKeyListener((view, keyCode, event) -> {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_MENU) {
+                    int pos = getBindingAdapterPosition();
+                    if (listener != null && pos != RecyclerView.NO_POSITION && event.getRepeatCount() == 0) {
+                        listener.onTileMenu(pos);
+                    }
+                    return true;
+                }
                 if (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN
                         && keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
                 int pos = getBindingAdapterPosition();

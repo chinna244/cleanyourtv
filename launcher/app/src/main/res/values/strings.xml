@@ -53,4 +53,7 @@
     <string name="airplay_tv_fallback">your TV</string>
     <string name="airplay_not_opened">AirPlay did not open. Restart the TV and try again.</string>
     <string name="hdmi_no_signal">No signal</string>
+    <string name="tile_menu_hide">Hide from home</string>
+    <string name="tile_menu_show_hidden">Show hidden apps (%1$d)</string>
+    <string name="tile_menu_cancel">Cancel</string>
 </resources>

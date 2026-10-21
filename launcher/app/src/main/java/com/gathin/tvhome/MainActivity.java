@@ -509,13 +509,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         pictureForCover();
         super.onPause();
         HomeKeyService.setLauncherInFront(false);
+        HomeKeyService.launcherPaused();
         handler.removeCallbacks(airplayCheck);
         unregisterReceiver(packageReceiver);
         handler.removeCallbacks(minuteTick);
         // Nothing of ours stays on screen over another app; an undecided prompt simply returns next time.
         if (cardPrompt != null) cardPrompt.dismiss();
         if (airplayDialog != null) airplayDialog.dismiss();
+        if (tileMenu != null) tileMenu.dismiss();
         if (openPopup != null) openPopup.dismiss();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Out of sight now (an app was opened from here): put the most opened apps first for next time.
+        adapter.resortByUse();
     }
 
     @Override
@@ -694,6 +703,45 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         dialog.show();
         if (window != null) window.setLayout((int) (500 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
         panel.findViewById(R.id.airplayDone).requestFocus();
+    }
+
+    private Dialog tileMenu;
+
+    /** Menu key on a tile: hide it from the home screen, or bring back every app hidden this way. */
+    @Override
+    public void onTileMenu(int position) {
+        if (tileMenu != null || !adapter.canHide(position)) return;
+        final String pkg = adapter.packageAt(position);
+        View panel = getLayoutInflater().inflate(R.layout.dialog_tile_menu, root, false);
+        ((TextView) panel.findViewById(R.id.tileMenuTitle)).setText(adapter.labelAt(position));
+        TextView showHidden = panel.findViewById(R.id.tileMenuShowHidden);
+        int hiddenCount = adapter.hiddenCount();
+        showHidden.setText(getString(R.string.tile_menu_show_hidden, hiddenCount));
+        showHidden.setVisibility(hiddenCount > 0 ? View.VISIBLE : View.GONE);
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(panel);
+        panel.findViewById(R.id.tileMenuHide).setOnClickListener(v -> {
+            dialog.dismiss();
+            adapter.hide(pkg);
+            reloadApps(false);
+        });
+        showHidden.setOnClickListener(v -> {
+            dialog.dismiss();
+            adapter.showHiddenApps();
+            reloadApps(false);
+        });
+        panel.findViewById(R.id.tileMenuCancel).setOnClickListener(v -> dialog.dismiss());
+        tileMenu = dialog;
+        dialog.setOnDismissListener(d -> tileMenu = null);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.65f);
+        }
+        dialog.show();
+        if (window != null) window.setLayout((int) (420 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        panel.findViewById(R.id.tileMenuCancel).requestFocus();
     }
 
     // ---- navigation ------------------------------------------------------------------------------

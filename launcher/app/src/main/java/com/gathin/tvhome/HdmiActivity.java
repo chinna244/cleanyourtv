@@ -1,11 +1,14 @@
 package com.gathin.tvhome;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputManager;
 import android.media.tv.TvView;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -25,6 +28,15 @@ public class HdmiActivity extends Activity {
     private TvView tv;
     /** Shown while the input has no picture (source off or unplugged), instead of a plain black screen. */
     private TextView noSignal;
+
+    /** Fire OS's Inputs screen, inside Amazon's home; its own player can use inputs this one cannot. */
+    private static final String AMAZON_INPUTS = "com.amazon.tv.action.NAVIGATE_TO_INPUTS";
+    /** Neither a picture nor a "no signal" answer by then: hand the input to Amazon's Inputs screen. */
+    private static final long SETTLE_MS = 6000;
+    /** How long HomeKeyService leaves Amazon's Inputs screen alone (the remote's Home still comes back). */
+    private static final long AMAZON_INPUTS_MS = 30000;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable notSettled = this::openAmazonInputs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,8 +60,7 @@ public class HdmiActivity extends Activity {
         tv.setCallback(new TvView.TvInputCallback() {
             @Override
             public void onConnectionFailed(String inputId) {
-                Toast.makeText(HdmiActivity.this, R.string.not_available, Toast.LENGTH_SHORT).show();
-                finish();
+                openAmazonInputs();
             }
 
             @Override
@@ -59,6 +70,7 @@ public class HdmiActivity extends Activity {
 
             @Override
             public void onVideoAvailable(String inputId) {
+                handler.removeCallbacks(notSettled);
                 noSignal.setVisibility(View.GONE);
             }
 
@@ -67,6 +79,7 @@ public class HdmiActivity extends Activity {
                 // Tuning and buffering also report this for a moment; only a missing source is "no signal".
                 boolean noSource = reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN
                         || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_WEAK_SIGNAL;
+                if (noSource) handler.removeCallbacks(notSettled);   // an answer: nothing is plugged in
                 noSignal.setVisibility(noSource ? View.VISIBLE : View.GONE);
             }
         });
@@ -81,6 +94,21 @@ public class HdmiActivity extends Activity {
             return;
         }
         tv.tune(id, TvContract.buildChannelUriForPassthroughInput(id));
+        handler.postDelayed(notSettled, SETTLE_MS);
+    }
+
+    /** This player cannot use the input: open Fire OS's own Inputs screen, or say so if it is missing. */
+    private void openAmazonInputs() {
+        handler.removeCallbacks(notSettled);
+        HomeKeyService.allowAmazonLauncherFor(AMAZON_INPUTS_MS);
+        try {
+            startActivity(new Intent(AMAZON_INPUTS).setPackage("com.amazon.tv.launcher")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            HomeKeyService.allowAmazonLauncherFor(0);
+            Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
+        }
+        finish();
     }
 
     /**
@@ -91,6 +119,7 @@ public class HdmiActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        handler.removeCallbacks(notSettled);
         tv.reset();
         finish();
     }

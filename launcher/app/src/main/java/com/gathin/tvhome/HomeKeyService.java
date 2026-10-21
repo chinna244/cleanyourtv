@@ -62,7 +62,12 @@ public class HomeKeyService extends AccessibilityService {
 
     /** Called by the launcher right before it opens an app Fire OS hosts in its own launcher. */
     static void allowAmazonLauncherBriefly() {
-        graceUntil = SystemClock.uptimeMillis() + GRACE_MS;
+        allowAmazonLauncherFor(GRACE_MS);
+    }
+
+    /** Leaves Amazon's launcher alone for this long; a logged Home press still comes back here. */
+    static void allowAmazonLauncherFor(long ms) {
+        graceUntil = SystemClock.uptimeMillis() + ms;
     }
 
     private static volatile HomeKeyService instance;
@@ -191,12 +196,31 @@ public class HomeKeyService extends AccessibilityService {
         }
     }
 
-    /** Main thread. Home while this launcher is in front is left to the window event, as before. */
+    /** Main thread. Home while this launcher is in front: Fire OS is about to put its home over us, see launcherPaused. */
     private void onHomeLogged() {
         Log.d(TAG, "home logged");
-        if (launcherInFront) return;
+        if (launcherInFront) {
+            homeOnLauncherAt = SystemClock.uptimeMillis();
+            return;
+        }
         reader.post(cancelCheck);
         bounce();
+    }
+
+    /** Home logged while this launcher was in front (uptime ms); it pauses once Amazon's home comes up. */
+    private long homeOnLauncherAt = -HOME_ON_LAUNCHER_MS;
+    private static final long HOME_ON_LAUNCHER_MS = 1500;
+
+    /**
+     * Called by MainActivity from onPause. After a Home press on this launcher, come straight back instead of
+     * waiting for Amazon's home to report itself.
+     */
+    static void launcherPaused() {
+        HomeKeyService s = instance;
+        if (s == null || SystemClock.uptimeMillis() - s.homeOnLauncherAt >= HOME_ON_LAUNCHER_MS) return;
+        s.homeOnLauncherAt = -HOME_ON_LAUNCHER_MS;
+        s.reader.post(s.cancelCheck);
+        s.bounce();
     }
 
     @Override

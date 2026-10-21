@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/glass_panel"
+    android:padding="26dp">
+
+    <TextView
+        android:id="@+id/tileMenuTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#FFFFFFFF"
+        android:textSize="24sp"
+        android:singleLine="true"
+        android:ellipsize="end"
+        android:fontFamily="@font/outfit" />
+
+    <TextView
+        android:id="@+id/tileMenuHide"
+        style="@style/TopButton"
+        android:layout_marginTop="18dp"
+        android:text="@string/tile_menu_hide"
+        android:nextFocusUp="@id/tileMenuHide"
+        android:nextFocusLeft="@id/tileMenuHide"
+        android:nextFocusRight="@id/tileMenuHide" />
+
+    <TextView
+        android:id="@+id/tileMenuShowHidden"
+        style="@style/TopButton"
+        android:layout_marginTop="10dp"
+        android:nextFocusLeft="@id/tileMenuShowHidden"
+        android:nextFocusRight="@id/tileMenuShowHidden" />
+
+    <TextView
+        android:id="@+id/tileMenuCancel"
+        style="@style/TopButton"
+        android:layout_marginTop="10dp"
+        android:text="@string/tile_menu_cancel"
+        android:nextFocusLeft="@id/tileMenuCancel"
+        android:nextFocusRight="@id/tileMenuCancel"
+        android:nextFocusDown="@id/tileMenuCancel" />
+</LinearLayout>
