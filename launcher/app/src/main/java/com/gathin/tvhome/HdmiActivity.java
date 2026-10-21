@@ -35,8 +35,11 @@ public class HdmiActivity extends Activity {
     private static final long SETTLE_MS = 6000;
     /** How long HomeKeyService leaves Amazon's Inputs screen alone (the remote's Home still comes back). */
     private static final long AMAZON_INPUTS_MS = 30000;
+    /** "No signal" this long: back to the launcher, as Fire OS's own player goes back to Amazon's home. */
+    private static final long NO_SIGNAL_MS = 5000;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable notSettled = this::openAmazonInputs;
+    private final Runnable noSignalHome = this::finish;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,6 +74,7 @@ public class HdmiActivity extends Activity {
             @Override
             public void onVideoAvailable(String inputId) {
                 handler.removeCallbacks(notSettled);
+                handler.removeCallbacks(noSignalHome);
                 noSignal.setVisibility(View.GONE);
             }
 
@@ -79,7 +83,11 @@ public class HdmiActivity extends Activity {
                 // Tuning and buffering also report this for a moment; only a missing source is "no signal".
                 boolean noSource = reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_UNKNOWN
                         || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_WEAK_SIGNAL;
-                if (noSource) handler.removeCallbacks(notSettled);   // an answer: nothing is plugged in
+                handler.removeCallbacks(noSignalHome);
+                if (noSource) {
+                    handler.removeCallbacks(notSettled);   // an answer: nothing is plugged in
+                    handler.postDelayed(noSignalHome, NO_SIGNAL_MS);
+                }
                 noSignal.setVisibility(noSource ? View.VISIBLE : View.GONE);
             }
         });
@@ -120,6 +128,7 @@ public class HdmiActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(notSettled);
+        handler.removeCallbacks(noSignalHome);
         tv.reset();
         finish();
     }
