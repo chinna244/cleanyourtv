@@ -1,0 +1,29 @@
+# Amazon Fire TV AFTHY7ABBA (ginza). Batch 4: apps Amazon pushes onto the TV on its own (Amazon Luna appeared
+# unasked), the ad and data services behind them, and promos. Nothing on the clean launcher's menu uses these.
+# Apply: tools\disable.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch4-auto-installs.txt
+# Undo:  tools\restore.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch4-auto-installs.txt -Stock com.amazon.tv.launcher
+#
+# Also switched off Fire OS's automatic app downloads:
+#   settings put global app_auto_download 0      (stock: 1; undo: settings put global app_auto_download 1)
+#
+# Kept on purpose: com.amazon.venezia (Appstore tile, app updates), com.amazon.device.software.ota and
+# com.amazon.tv.forcedotaupdater.v2 (system updates), casting (dialservice, cast.sink, whisperlink, tv.matter),
+# Alexa, accounts (dcp, imp, identity), keyboard, Settings, Amazon's launcher (protected).
+
+# Remote installs: "install on your Fire TV" pushes from Amazon's website / app
+com.amazon.whisperplay.service.install
+# App library ("locker") sync, app-recency and home-screen hint cues
+com.amazon.aca
+# Ad bidding web views (Amazon Publisher Services)
+com.amazon.kso.blackbird
+# Move-to-a-new-Fire-TV promos and their app update hooks
+com.amazon.tv.easyupgrade
+# Shares viewing data with apps for personalised recommendations
+com.amazon.tv.developer.dataservice
+# Event tracking pipelines and connectivity analytics
+com.amazon.ceviche
+# PROTECTED (refused): com.amazon.diode
+# Amazon remote-support sessions (Tarazed)
+com.amazon.ods.kindleconnect
+# Multi-room music with Echo speakers (owner has no Amazon speakers)
+com.amazon.audiohome
