@@ -126,6 +126,9 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
     /** Apps hidden with the Menu key ("hidden"), and how often each app was opened from a tile ("opens.<pkg>"). */
     private final SharedPreferences prefs;
     private static final String PREF_HIDDEN = "hidden", PREF_OPENS = "opens.";
+    /** Raise to clear every open count once on the next start (1: test opens made during setup). */
+    private static final int OPENS_RESET = 1;
+    private static final String PREF_OPENS_RESET = "opensReset";
 
     AppAdapter(Context ctx, TileListener listener, int dockSize, Config cfg) {
         this.ctx = ctx;
@@ -135,6 +138,11 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
         this.hidden = new HashSet<>(cfg.hiddenApps);
         this.showHomeSettings = cfg.showHomeSettingsShortcut;
         this.prefs = ctx.getSharedPreferences("tiles", Context.MODE_PRIVATE);
+        if (prefs.getInt(PREF_OPENS_RESET, 0) < OPENS_RESET) {
+            SharedPreferences.Editor e = prefs.edit();
+            for (String key : prefs.getAll().keySet()) if (key.startsWith(PREF_OPENS)) e.remove(key);
+            e.putInt(PREF_OPENS_RESET, OPENS_RESET).apply();
+        }
         // Tiles keep their identity across reload(), so a focused tile stays on its app instead of
         // its view being rebound to whatever app now sits in that slot.
         setHasStableIds(true);

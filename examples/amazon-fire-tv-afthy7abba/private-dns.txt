@@ -1,0 +1,17 @@
+# Amazon Fire TV AFTHY7ABBA (ginza). Private DNS (Android 11 DNS-over-TLS) through AdGuard DNS, so the
+# Amazon packages Fire OS refuses to disable (device.metrics, client.metrics, ftvads.deeplinking, ...)
+# cannot reach their metrics and ad servers. TV only; it does not remove ads inside YouTube, Hulu,
+# Prime Video or Netflix (served from the same servers as the video).
+#
+# Apply:
+#   tools/tv.py "settings put global private_dns_specifier dns.adguard-dns.com; settings put global private_dns_mode hostname"
+# Check (expect ValidatedPrivateDnsAddresses, and doubleclick.net -> 127.0.0.1):
+#   tools/tv.py "dumpsys connectivity | grep -o 'ValidatedPrivateDnsAddresses: [^]]*]'; ping -c1 -W1 doubleclick.net"
+# Undo:
+#   tools/tv.py "settings put global private_dns_mode off"
+#
+# Blocked (2026-10-21): device-metrics-us(-2).amazon.com, mads.amazon.com, *.amazon-adsystem.com,
+#   doubleclick.net, browser-intake-datadoghq.com
+# Still reachable: api.amazon.com (sign-in), atv-ps.amazon.com (Prime Video), firetv.amazon.com, YouTube
+# Tested with it on: YouTube (played), Prime Video, Hulu, Netflix, Sling, STB+, Surfshark, Appstore open fine.
+# Viki shows "Something went wrong" with Private DNS off too, so it is not caused by this.
