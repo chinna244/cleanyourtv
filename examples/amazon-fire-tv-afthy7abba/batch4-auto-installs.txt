@@ -27,3 +27,8 @@ com.amazon.ceviche
 com.amazon.ods.kindleconnect
 # Multi-room music with Echo speakers (owner has no Amazon speakers)
 com.amazon.audiohome
+# "Early Access" promo tile, added by the Fire OS 8.1.8.x update RS8185.3885N (2026-10-22), which also
+# re-enabled com.amazon.bueller.music and com.amazon.cloud9 from batch 2: re-run batches 2 and 4 after updates
+com.amazon.tv.earlyaccess
+# Amazon Luna cloud gaming; the Appstore reinstalled/updated it on its own (2026-10-21 20:49)
+com.amazon.spiderpork
