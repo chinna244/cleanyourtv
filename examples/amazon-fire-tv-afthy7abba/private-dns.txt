@@ -15,3 +15,8 @@
 # Still reachable: api.amazon.com (sign-in), atv-ps.amazon.com (Prime Video), firetv.amazon.com, YouTube
 # Tested with it on: YouTube (played), Prime Video, Hulu, Netflix, Sling, STB+, Surfshark, Appstore open fine.
 # Viki shows "Something went wrong" with Private DNS off too, so it is not caused by this.
+
+# 2026-10-24: turned OFF again. AdGuard blocks global.telemetry.insights.video.a2z.com; Prime Video
+# (com.amazon.firebat) then retries /Bootstrap ~9 times a second in the background: ~77% CPU vs ~3% with
+# Private DNS off (A/B tested), low memory, Amazon's launcher gets killed and shows up on Home. Do not
+# use AdGuard's public servers here; a resolver that allows that host (custom allowlist) would be needed.
