@@ -22,6 +22,11 @@
         <item>com.mitv.gallery</item>
         <item>com.mediatek.opapp</item>
         <item>com.amazon.smarthomemapviewapp</item>
+        <!-- Fire TV: Amazon apps that come back on after an Appstore or Fire OS update re-enables them. -->
+        <item>com.amazon.spiderpork</item>          <!-- Luna -->
+        <item>com.amazon.bueller.music</item>       <!-- Amazon Music -->
+        <item>com.amazon.cloud9</item>              <!-- Silk browser -->
+        <item>com.amazon.tv.earlyaccess</item>      <!-- Early Access -->
     </string-array>
 
     <!-- The TV's Live TV / tuner app, offered at the end of the Inputs menu. Leave empty to omit. -->
