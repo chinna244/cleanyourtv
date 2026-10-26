@@ -503,6 +503,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
             });
 
             card.setOnFocusChangeListener((view, focused) -> {
+                // The screen is moving into or out of HomeKeyService's overlay and takes this focus along.
+                if (!focused && MainActivity.movingScreen) return;
                 float s = focused ? FOCUS_SCALE : 1.0f;
                 view.animate().scaleX(s).scaleY(s)
                         .setDuration(focused ? 260 : 180)

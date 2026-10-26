@@ -35,6 +35,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -61,6 +62,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -127,6 +129,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean promptsPaused;
     /** The Inputs or Module cards dropdown while one is open, so onPause can close it. */
     private PopupWindow openPopup;
+
+    /** The live activity, so HomeKeyService can borrow its screen right after Home (see lendScreen). */
+    private static WeakReference<MainActivity> live;
+    /** Set while root moves between windows: the focus it loses then is not the user moving it. */
+    static boolean movingScreen;
+    /** root is in HomeKeyService's overlay window instead of this activity's. */
+    private boolean lent;
+    private ViewGroup rootParent;
+    private ViewGroup.LayoutParams rootParams;
+    /** Dialogs and popups need this activity's window; one asked for in the overlay opens once root is back. */
+    private Runnable afterReturn;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** Refreshes the network pill when the connection changes: at boot Wi-Fi often connects after Home is shown. */
@@ -310,11 +323,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnWifi.setOnKeyListener(pillKeys);
         btnSettings.setOnKeyListener(pillKeys);
 
-        // Hide the glass when focus leaves the tiles.
-        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((oldF, newF) -> {
+        // Hide the glass when focus leaves the tiles. Registered with root's window, whichever it is, so it
+        // follows root into HomeKeyService's overlay and back.
+        ViewTreeObserver.OnGlobalFocusChangeListener glassFocus = (oldF, newF) -> {
+            if (movingScreen) return;
+            schedulePicture();
             boolean onTile = newF != null && newF.getId() == R.id.card;
             if (!onTile) hideGlass();
+        };
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                v.getViewTreeObserver().addOnGlobalFocusChangeListener(glassFocus);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                v.getViewTreeObserver().removeOnGlobalFocusChangeListener(glassFocus);
+            }
         });
+        live = new WeakReference<>(this);
 
         packageFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         packageFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -362,8 +390,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onResume() {
         super.onResume();
+        HomeKeyService.takeScreenBack();
         HomeKeyService.setLauncherInFront(true);
-        liftCoverAfterFirstFrame();
+        // While the screen is still in the overlay, screenReturned does this once it is back here.
+        if (!lent) liftCoverAfterFirstFrame();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(packageReceiver, packageFilter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -396,9 +426,86 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             public boolean onPreDraw() {
                 root.getViewTreeObserver().removeOnPreDrawListener(this);
                 Choreographer.getInstance().postFrameCallback(t -> HomeKeyService.launcherDrawn());
+                schedulePicture();
                 return true;
             }
         });
+    }
+
+    /**
+     * Fire OS holds every app start for 5 s after Home, this launcher's too (Android's app-switch delay), so
+     * HomeKeyService shows this very screen, working, in an overlay window meanwhile, and hands it back once
+     * Fire OS lets this activity in (takeScreenBack in onResume). Main thread. Null when there is no live
+     * screen to lend; the service then falls back to a picture of it.
+     */
+    static boolean canLendScreen() {
+        MainActivity a = live != null ? live.get() : null;
+        return a != null && !a.isDestroyed() && !a.lent && a.root.getParent() instanceof ViewGroup;
+    }
+
+    static View lendScreen() {
+        MainActivity a = live != null ? live.get() : null;
+        if (a == null || a.isDestroyed() || a.lent || !(a.root.getParent() instanceof ViewGroup)) {
+            Log.i("HomeKeyService", "no screen to lend: " + (a == null ? "no activity" : a.isDestroyed() ? "destroyed" : a.lent ? "lent" : "no parent"));
+            return null;
+        }
+        a.rootParent = (ViewGroup) a.root.getParent();
+        a.rootParams = a.root.getLayoutParams();
+        moveScreen(a.root, () -> a.rootParent.removeView(a.root));
+        a.lent = true;
+        lender = new WeakReference<>(a);
+        return a.root;
+    }
+
+    /** The activity whose screen is in the overlay: a second instance (another task) may resume instead. */
+    private static WeakReference<MainActivity> lender;
+
+    /** HomeKeyService took the screen out of its overlay window: back into the activity that lent it. Main thread. */
+    static void screenReturned(View screen) {
+        MainActivity a = lender != null ? lender.get() : null;
+        lender = null;
+        if (a == null || a.root != screen || !a.lent) return;
+        a.lent = false;
+        if (a.isDestroyed()) return;
+        moveScreen(screen, () -> a.rootParent.addView(screen, a.rootParams));
+        a.liftCoverAfterFirstFrame();
+        Runnable r = a.afterReturn;
+        a.afterReturn = null;
+        if (r != null) a.handler.post(r);
+    }
+
+    /** Moves root without the focused tile shrinking and growing again: it keeps focus across windows. */
+    private static void moveScreen(View screen, Runnable move) {
+        View focus = screen.findFocus();
+        movingScreen = true;
+        try {
+            move.run();
+            if (focus != null && !focus.isFocused()) focus.requestFocus();
+        } finally {
+            movingScreen = false;
+        }
+    }
+
+    /** True (and r saved for later) while root is in the overlay, where dialogs and popups cannot open. */
+    private boolean laterIfLent(Runnable r) {
+        if (!lent) return false;
+        afterReturn = r;
+        return true;
+    }
+
+    /** Glass, glow and name animations are done by then. */
+    private static final long PICTURE_SETTLE_MS = 600;
+    private final Runnable refreshPicture = () -> {
+        if (!lent && hasWindowFocus()) pictureForCover();
+    };
+
+    /**
+     * Retakes the cover picture once the screen has settled, so the picture HomeKeyService puts up the moment
+     * Home is pressed (often before this activity's onPause) matches what is on screen.
+     */
+    private void schedulePicture() {
+        handler.removeCallbacks(refreshPicture);
+        handler.postDelayed(refreshPicture, PICTURE_SETTLE_MS);
     }
 
     /**
@@ -511,6 +618,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         HomeKeyService.setLauncherInFront(false);
         HomeKeyService.launcherPaused();
         handler.removeCallbacks(airplayCheck);
+        handler.removeCallbacks(refreshPicture);
         unregisterReceiver(packageReceiver);
         handler.removeCallbacks(minuteTick);
         // Nothing of ours stays on screen over another app; an undecided prompt simply returns next time.
@@ -524,7 +632,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onStop() {
         super.onStop();
         // Out of sight now (an app was opened from here): put the most opened apps first for next time.
-        adapter.resortByUse();
+        // Not while the overlay shows these tiles: they would move under the user; the next stop sorts.
+        if (!lent) adapter.resortByUse();
     }
 
     @Override
@@ -536,6 +645,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (live != null && live.get() == this) live = null;
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.unregisterCallback(inputCallback);
@@ -677,7 +787,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** AirPlay receives in the background; opening its setup screen is only needed to change settings. */
     @Override
     public void onAirPlaySelected() {
-        if (airplayDialog != null) return;
+        if (airplayDialog != null || laterIfLent(this::onAirPlaySelected)) return;
         String name = Settings.Global.getString(getContentResolver(), "device_name");
         if (name == null || name.trim().isEmpty()) name = getString(R.string.airplay_tv_fallback);
         View panel = getLayoutInflater().inflate(R.layout.dialog_airplay, root, false);
@@ -710,7 +820,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Menu key on a tile: hide it from the home screen, or bring back every app hidden this way. */
     @Override
     public void onTileMenu(int position) {
-        if (tileMenu != null || !adapter.canHide(position)) return;
+        if (tileMenu != null || !adapter.canHide(position) || laterIfLent(() -> onTileMenu(position))) return;
         final String pkg = adapter.packageAt(position);
         View panel = getLayoutInflater().inflate(R.layout.dialog_tile_menu, root, false);
         ((TextView) panel.findViewById(R.id.tileMenuTitle)).setText(adapter.labelAt(position));
@@ -960,6 +1070,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /** Dropdown menu under the Inputs pill: HDMI ports (with connection state), AV and Live TV. */
     private void showInputs() {
+        if (laterIfLent(this::showInputs)) return;
         View anchor = findViewById(R.id.btnInputs);
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
@@ -1186,6 +1297,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /** Dropdown under the Settings pill (hold OK): every discovered card, its package and key; OK toggles Shown and Hidden. */
     private void showModuleCards() {
+        if (laterIfLent(this::showModuleCards)) return;
         if (cards.isEmpty() || !CardFeature.working()) {
             Toast.makeText(this, R.string.no_module_cards, Toast.LENGTH_SHORT).show();
             return;

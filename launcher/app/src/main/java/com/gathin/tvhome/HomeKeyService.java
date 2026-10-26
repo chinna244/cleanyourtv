@@ -11,8 +11,10 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -21,6 +23,8 @@ import android.widget.ImageView;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
 
 
 /**
@@ -107,8 +111,22 @@ public class HomeKeyService extends AccessibilityService {
     private volatile String fireActivity;
 
     private static final String TAG = "HomeKeyService";
-    /** A picture of this launcher (black before there is one); hides Amazon's home while this launcher comes back. */
-    private View cover;
+    /**
+     * A picture of this launcher (black before there is one); hides Amazon's home while this launcher comes back.
+     * It lives on its own thread: Home often comes while the main thread is busy (this launcher pausing, its
+     * screen changing windows), and a cover added there came up after Amazon's home had drawn, a black blink.
+     */
+    private View cover;                                                 // cover thread
+    private boolean coverDrawn;                                         // cover thread
+    private final List<Runnable> whenCoverDrawn = new ArrayList<>();    // cover thread; each runs on main
+    /** A cover is up or on its way; any thread. */
+    private volatile boolean coverUp;
+    private HandlerThread coverThread;
+    private Handler coverH;
+    private final Runnable coverMax = () -> {
+        coverUp = false;
+        hideCoverNow();
+    };
     /**
      * After our first frame is out. Fire OS holds the switch to this launcher while the cover is up and then
      * fades it in from black (≈0.3 s) once the cover goes, so a later lift only makes the picture stay longer.
@@ -116,8 +134,39 @@ public class HomeKeyService extends AccessibilityService {
     private static final long COVER_AFTER_DRAW_MS = 50;
     /** Fallback when MainActivity's first-frame call does not come: lift this long after its window appears. */
     private static final long COVER_LIFT_MS = 120;
-    /** Never leave the screen covered if this launcher does not come back (it crashed, or Fire OS refused). */
-    private static final long COVER_MAX_MS = 2500;
+    /**
+     * Never leave the screen covered if this launcher does not come back (it crashed, or Fire OS refused).
+     * Fire OS (RS8185) holds this launcher's start for 5 s after Home, so less would show Amazon's home.
+     */
+    private static final long COVER_MAX_MS = 6000;
+    /**
+     * MainActivity's own screen, working, in a window of this service while Fire OS holds the activity back
+     * (see MainActivity.lendScreen); preferred over the picture whenever the activity is alive.
+     */
+    private View overlay;
+    /** Hand the screen back by this time even if MainActivity never resumes, so it cannot stay up for good. */
+    private static final long OVERLAY_MAX_MS = 9000;
+    private final Runnable overlayWatchdog = this::hideOverlay;
+    /** MainActivity is usually back within ~0.5 s of Home; later than this, Fire OS is holding it (up to 5 s). */
+    private static final long OVERLAY_AFTER_MS = 700;
+    private final Runnable overlayIfHeld = () -> {
+        if (!launcherInFront && !showOverlay()) showCover();
+    };
+
+    /** Called by MainActivity from onResume: Fire OS let it in, so its screen goes back into its own window. */
+    static void takeScreenBack() {
+        HomeKeyService s = instance;
+        if (s == null) return;
+        s.handler.removeCallbacks(s.overlayIfHeld);
+        s.overlayPending = false;   // too late for the overlay now
+        if (s.overlay == null) return;
+        // Removing the overlay before MainActivity's first frame shows Fire OS's black fade-in (a blink on Home
+        // pressed at home). Bridge that with the picture, which launcherDrawn lifts after the first frame.
+        s.underNewCover(s::hideOverlay);
+    }
+
+    /** The overlay waits for the picture's first frame, so neither new window shows black before it draws. */
+    private boolean overlayPending;
     /** Amazon reports its home twice per Home press, 300-500 ms apart; one bounce covers both. */
     private static final long BOUNCE_REPEAT_MS = 1500;
     private long bounceAt;
@@ -137,6 +186,9 @@ public class HomeKeyService extends AccessibilityService {
         readerThread = new HandlerThread(TAG);
         readerThread.start();
         reader = new Handler(readerThread.getLooper());
+        coverThread = new HandlerThread(TAG + "-cover", android.os.Process.THREAD_PRIORITY_DISPLAY);
+        coverThread.start();
+        coverH = new Handler(coverThread.getLooper());
         instance = this;
         // The log group comes with the process, so a grant counts once this process was started after it.
         if (checkSelfPermission(READ_LOGS) == PackageManager.PERMISSION_GRANTED) {
@@ -149,7 +201,9 @@ public class HomeKeyService extends AccessibilityService {
     public boolean onUnbind(Intent intent) {
         instance = null;
         hideCover();
+        hideOverlay();
         if (readerThread != null) readerThread.quitSafely();
+        if (coverThread != null) coverThread.quitSafely();
         watchingLog = false;
         Process p = logcat;
         if (p != null) p.destroy();
@@ -169,7 +223,10 @@ public class HomeKeyService extends AccessibilityService {
                 Log.i(TAG, "watching the log for Home");
                 String line;
                 while (watchingLog && (line = r.readLine()) != null) {
-                    if (isHomePress(line, since)) handler.post(this::onHomeLogged);
+                    if (!isHomePress(line, since)) continue;
+                    // Straight from here, not after the main thread: Amazon's home draws within ~0.2 s.
+                    if (coverPicture != null) showCover();
+                    handler.post(this::onHomeLogged);
                 }
             } catch (IOException e) {
                 Log.w(TAG, "log watch failed", e);
@@ -198,9 +255,13 @@ public class HomeKeyService extends AccessibilityService {
 
     /** Main thread. Home while this launcher is in front: Fire OS is about to put its home over us, see launcherPaused. */
     private void onHomeLogged() {
-        Log.d(TAG, "home logged");
+        Log.i(TAG, "home logged");
         if (launcherInFront) {
             homeOnLauncherAt = SystemClock.uptimeMillis();
+            // The log thread put the picture up; should Fire OS not move this launcher at all, take it down.
+            handler.postDelayed(() -> {
+                if (launcherInFront && overlay == null && !overlayPending) hideCover();
+            }, HOME_ON_LAUNCHER_MS);
             return;
         }
         reader.post(cancelCheck);
@@ -239,7 +300,7 @@ public class HomeKeyService extends AccessibilityService {
         if (pkg == null) return;
         boolean stateChanged = event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
         // The cover is a window of this package too, so wait for the launcher's own activity.
-        if (cover != null && stateChanged && getPackageName().contentEquals(pkg)
+        if (coverUp && stateChanged && getPackageName().contentEquals(pkg)
                 && MainActivity.class.getName().contentEquals(String.valueOf(event.getClassName()))) {
             handler.removeCallbacks(hideCover);
             handler.postDelayed(hideCover, COVER_LIFT_MS);
@@ -257,7 +318,7 @@ public class HomeKeyService extends AccessibilityService {
             return;
         }
         // A bounce is under way, we are back, or Amazon is showing Settings (no home tab there).
-        if (cover != null || launcherInFront || !isHome(fireActivity)) return;
+        if (coverUp || overlay != null || launcherInFront || !isHome(fireActivity)) return;
         reader.post(requestCheck);
     }
 
@@ -269,10 +330,17 @@ public class HomeKeyService extends AccessibilityService {
     /** Covers Amazon's home and comes back here, once per Home press. Main thread. */
     private void bounce() {
         long now = SystemClock.uptimeMillis();
-        if (launcherInFront || cover != null && now - bounceAt < BOUNCE_REPEAT_MS) return;
-        bounceAt = now;
-        showCover();
+        if (launcherInFront) return;
+        // Every time, also on a repeat: Home pressed again while coming back puts Amazon's home on top again.
+        // Start first: adding the windows takes up to 0.2 s and the start does not need them.
         goHome();
+        if ((coverUp || overlay != null || overlayPending) && now - bounceAt < BOUNCE_REPEAT_MS) return;
+        bounceAt = now;
+        // The picture is enough when Fire OS lets this launcher straight back (it usually does); every extra
+        // window swap is one more chance for Fire OS's black fade-in. The working overlay only when held back.
+        showCover();
+        handler.removeCallbacks(overlayIfHeld);
+        handler.postDelayed(overlayIfHeld, OVERLAY_AFTER_MS);
     }
 
     // ---- reader thread ---------------------------------------------------------------------------
@@ -340,17 +408,59 @@ public class HomeKeyService extends AccessibilityService {
         return false;
     }
 
+    /** Shows the picture, then runs r (main thread) once it is on screen; at once when there is no picture. */
+    private void underNewCover(Runnable r) {
+        if (coverPicture == null) {
+            r.run();
+            return;
+        }
+        showCover(r);
+    }
+
+    /** Runs r on v's thread once v's next frame is on screen. */
+    private static void afterFirstFrame(View v, Runnable r) {
+        v.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                v.getViewTreeObserver().removeOnPreDrawListener(this);
+                Choreographer.getInstance().postFrameCallback(t -> r.run());
+                return true;
+            }
+        });
+    }
+
     private void showCover() {
+        showCover(null);
+    }
+
+    /** Any thread. Shows the picture; onDrawn (may be null) then runs on the main thread once it is on screen. */
+    private void showCover(Runnable onDrawn) {
         handler.removeCallbacks(hideCover);
-        handler.postDelayed(hideCover, COVER_MAX_MS);
-        Log.d(TAG, "cover show (already=" + (cover != null) + ")");
-        if (cover != null) return;
+        coverUp = true;
+        coverH.post(() -> showCoverNow(onDrawn));
+    }
+
+    /** Cover thread. */
+    private void showCoverNow(Runnable onDrawn) {
+        if (onDrawn != null) whenCoverDrawn.add(onDrawn);
+        if (!coverUp) {   // hidden again before it came up
+            runWhenCoverDrawn();
+            return;
+        }
+        coverH.removeCallbacks(coverMax);
+        coverH.postDelayed(coverMax, COVER_MAX_MS);
+        if (cover != null) {
+            if (coverDrawn) runWhenCoverDrawn();
+            return;
+        }
+        Log.i(TAG, "cover show");
+        // Translucent: until its first draw a new window shows what is under it, where an opaque one shows black.
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.OPAQUE);
+                PixelFormat.TRANSLUCENT);
         lp.windowAnimations = 0;
         // This launcher as it looked when left, instead of black, while it comes back.
         Bitmap picture = coverPicture;
@@ -367,20 +477,100 @@ public class HomeKeyService extends AccessibilityService {
         try {
             ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(v, lp);
             cover = v;
+            coverDrawn = false;
+            afterFirstFrame(v, () -> {
+                if (cover != v) return;
+                coverDrawn = true;
+                runWhenCoverDrawn();
+            });
         } catch (RuntimeException e) {
             Log.w(TAG, "cover failed", e);
+            runWhenCoverDrawn();
         }
     }
 
+    /** Cover thread: whoever waits for the picture goes ahead, on the main thread. */
+    private void runWhenCoverDrawn() {
+        for (Runnable r : whenCoverDrawn) handler.post(r);
+        whenCoverDrawn.clear();
+    }
+
+    /** Any thread. */
     private void hideCover() {
         handler.removeCallbacks(hideCover);
-        if (cover == null) return;
-        Log.d(TAG, "cover hide");
+        coverUp = false;
+        coverH.post(this::hideCoverNow);
+    }
+
+    /** Cover thread. */
+    private void hideCoverNow() {
+        coverH.removeCallbacks(coverMax);
+        runWhenCoverDrawn();
+        if (cover == null || coverUp) return;   // shown again meanwhile
+        Log.i(TAG, "cover hide");
         try {
             ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(cover);
         } catch (RuntimeException ignored) {
         }
         cover = null;
+        coverDrawn = false;
+    }
+
+    /**
+     * Puts MainActivity's screen over Amazon's home: the picture first, then the working screen over it once
+     * the picture is drawn, and the picture goes once the screen is drawn. False when there is none to borrow.
+     */
+    private boolean showOverlay() {
+        if (overlay != null || overlayPending) return true;
+        if (!MainActivity.canLendScreen()) return false;
+        overlayPending = true;
+        underNewCover(() -> {
+            if (!overlayPending || launcherInFront) return;   // MainActivity came back first
+            overlayPending = false;
+            // Not once handed back: the picture then bridges to MainActivity's first frame instead.
+            if (attachOverlay()) afterFirstFrame(overlay, () -> {
+                if (overlay != null) hideCover();
+            });
+        });
+        return true;
+    }
+
+    private boolean attachOverlay() {
+        View screen = MainActivity.lendScreen();
+        if (screen == null) return false;
+        // Focusable, unlike the cover: the remote works on this screen while Fire OS holds the activity.
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT);
+        lp.windowAnimations = 0;
+        try {
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(screen, lp);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "overlay failed", e);
+            MainActivity.screenReturned(screen);
+            return false;
+        }
+        Log.i(TAG, "overlay show");
+        overlay = screen;
+        handler.removeCallbacks(overlayWatchdog);
+        handler.postDelayed(overlayWatchdog, OVERLAY_MAX_MS);
+        return true;
+    }
+
+    private void hideOverlay() {
+        handler.removeCallbacks(overlayWatchdog);
+        View screen = overlay;
+        if (screen == null) return;
+        overlay = null;
+        Log.i(TAG, "overlay hide");
+        try {
+            // At once, not on the next frame: MainActivity puts the same view back into its window right after.
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).removeViewImmediate(screen);
+        } catch (RuntimeException ignored) {
+        }
+        MainActivity.screenReturned(screen);
     }
 
     private void goHome() {
