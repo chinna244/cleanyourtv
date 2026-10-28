@@ -33,7 +33,9 @@ try {
     'settings put secure enabled_accessibility_services com.gathin.tvhome/.HomeKeyService',
     'settings put secure accessibility_enabled 1',
     'settings get secure enabled_accessibility_services',
-    "am start -W -n com.gathin.tvhome/.MainActivity | grep -E '^(Status|Error)'",
+    # Started the way HomeKeyService's Home does (by package, not component): with -n Android files it as an
+    # ordinary task, and the next Home press starts a second MainActivity next to it.
+    "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME -f 0x10200000 com.gathin.tvhome | grep -E '^(Status|Error)'",
     'sleep 2; dumpsys accessibility | grep -E "Bound services"',
     'grep Groups /proc/$(pidof com.gathin.tvhome)/status'
 ) | & $py -I $tv --batch

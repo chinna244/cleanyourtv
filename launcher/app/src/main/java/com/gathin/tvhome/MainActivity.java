@@ -493,6 +493,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         return true;
     }
 
+    /** The cover pictures, taken in turn: one may be up in the cover while the other is retaken. */
+    private final Bitmap[] pictures = new Bitmap[2];
+    private int nextPicture;
     /** Glass, glow and name animations are done by then. */
     private static final long PICTURE_SETTLE_MS = 600;
     private final Runnable refreshPicture = () -> {
@@ -515,10 +518,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void pictureForCover() {
         View decor = getWindow().getDecorView();
         if (decor.getWidth() <= 0 || decor.getHeight() <= 0) return;
-        Bitmap picture = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+        // Reused, not allocated each time: an 8 MB picture per settled focus move piled up in the native heap
+        // until a Java GC freed it. The slot written is never the one the cover may be showing.
+        final int slot = nextPicture;
+        Bitmap reuse = pictures[slot];
+        final Bitmap picture = reuse != null && reuse.getWidth() == decor.getWidth() && reuse.getHeight() == decor.getHeight()
+                ? reuse : Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+        pictures[slot] = picture;
         try {
             PixelCopy.request(getWindow(), picture, result -> {
-                if (result == PixelCopy.SUCCESS) HomeKeyService.setCoverPicture(picture);
+                if (result != PixelCopy.SUCCESS) return;
+                HomeKeyService.setCoverPicture(picture);
+                nextPicture = 1 - slot;
             }, handler);
         } catch (IllegalArgumentException e) {
             // No surface (the window is already gone): keep the previous picture.
