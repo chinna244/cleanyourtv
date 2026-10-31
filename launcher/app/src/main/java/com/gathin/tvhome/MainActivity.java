@@ -388,6 +388,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        stopped = false;
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         HomeKeyService.takeScreenBack();
@@ -496,6 +502,27 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** The cover pictures, taken in turn: one may be up in the cover while the other is retaken. */
     private final Bitmap[] pictures = new Bitmap[2];
     private int nextPicture;
+    private Bitmap lastPicture;
+    /** Between onStop and onStart: an app is in front. */
+    private boolean stopped;
+
+    /**
+     * An app is in front: keep one RGB_565 copy for the cover (4 MB) and let the two full pictures (16 MB) go.
+     * HomeKeyService keeps this process at a protected priority, so Fire OS kills the app being watched
+     * (YouTube, twice, at 405 MB) before it takes anything from here; every MB held here counts against it.
+     */
+    private void shrinkPictures() {
+        Bitmap full = lastPicture;
+        if (full == null) return;
+        Bitmap small = full.copy(Bitmap.Config.RGB_565, false);
+        if (small == null) return;
+        HomeKeyService.setCoverPicture(small);
+        pictures[0] = pictures[1] = null;
+        lastPicture = null;
+        // The pictures' memory is native and only goes back once a GC runs; this heap is small, so that
+        // could take minutes while the app in front needs it now.
+        handler.postDelayed(Runtime.getRuntime()::gc, 1000);
+    }
     /** Glass, glow and name animations are done by then. */
     private static final long PICTURE_SETTLE_MS = 600;
     private final Runnable refreshPicture = () -> {
@@ -530,6 +557,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 if (result != PixelCopy.SUCCESS) return;
                 HomeKeyService.setCoverPicture(picture);
                 nextPicture = 1 - slot;
+                lastPicture = picture;
+                if (stopped) shrinkPictures();   // the copy from onPause can land after onStop
             }, handler);
         } catch (IllegalArgumentException e) {
             // No surface (the window is already gone): keep the previous picture.
@@ -642,6 +671,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onStop() {
         super.onStop();
+        stopped = true;
+        shrinkPictures();
         // Out of sight now (an app was opened from here): put the most opened apps first for next time.
         // Not while the overlay shows these tiles: they would move under the user; the next stop sorts.
         if (!lent) adapter.resortByUse();

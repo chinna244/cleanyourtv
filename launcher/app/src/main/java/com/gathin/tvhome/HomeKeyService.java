@@ -216,8 +216,9 @@ public class HomeKeyService extends AccessibilityService {
         while (watchingLog) {
             long since = System.currentTimeMillis();
             try {
-                // -T 1 starts at the newest line instead of the whole buffer.
-                logcat = new ProcessBuilder("logcat", "-b", "system", "-v", "epoch", "-T", "1",
+                // -T 1 starts at the newest line instead of the whole buffer. -v uid stamps each line with
+                // the uid of the process that wrote it, which (unlike the text) another app cannot fake.
+                logcat = new ProcessBuilder("logcat", "-b", "system", "-v", "epoch", "-v", "uid", "-T", "1",
                         "ActivityTaskManager:I", "*:S").redirectErrorStream(true).start();
                 BufferedReader r = new BufferedReader(new InputStreamReader(logcat.getInputStream()));
                 Log.i(TAG, "watching the log for Home");
@@ -241,13 +242,17 @@ public class HomeKeyService extends AccessibilityService {
     /**
      * Fire OS starting Amazon's home for the remote's Home (system or root uid; a tile or app would show its
      * own uid), logged no earlier than {@code since} (wall-clock ms; -T 1 replays the newest, older line).
+     * The line is "time writer-uid pid tid level tag: message"; any app can write that text with that tag,
+     * so only a line written by the system itself counts.
      */
     static boolean isHomePress(String line, long since) {
         if (!line.contains("cat=[android.intent.category.HOME]") || !line.contains("cmp=" + FIRE_LAUNCHER + "/")) return false;
         String t = line.trim();
         if (!t.endsWith("from uid 1000") && !t.endsWith("from uid 0")) return false;
+        String[] f = t.split("\\s+", 3);
+        if (f.length < 3 || !(f[1].equals("1000") || f[1].equals("system"))) return false;
         try {
-            return (long) (Double.parseDouble(t.substring(0, t.indexOf(' '))) * 1000) >= since;
+            return (long) (Double.parseDouble(f[0]) * 1000) >= since;
         } catch (RuntimeException e) {
             return false;
         }

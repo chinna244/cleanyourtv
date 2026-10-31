@@ -1,0 +1,9 @@
+# Amazon Fire TV AFTHY7ABBA (ginza). Batch 5 (2026-10-30): rated safe in Homestead's debloat catalogue and still on.
+# Set the launcher's screensaver first, or the TV has none:
+#   settings put secure screensaver_components com.gathin.tvhome/.ClockDream
+# Apply: tools\disable.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch5-promos-screensaver.txt
+# Undo:  tools\restore.ps1 -TvHost 192.168.1.147 examples\amazon-fire-tv-afthy7abba\batch5-promos-screensaver.txt -Stock com.amazon.tv.launcher
+# Amazon promotional pop-ups
+com.amazon.uxnotification
+# Amazon's screensaver (sponsored pictures); replaced by the launcher's ClockDream
+com.amazon.ftv.screensaver

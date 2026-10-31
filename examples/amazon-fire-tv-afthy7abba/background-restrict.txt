@@ -1,0 +1,18 @@
+# Amazon Fire TV AFTHY7ABBA (ginza), 2026-10-30: streaming apps may not run in the background.
+# They open and play as before; they only cannot start themselves (Prime Video did after every boot, ~93 MB) or
+# keep services and jobs going while another app is in front. On this 1.8 GB TV the low-memory killer closed
+# YouTube while it was being watched (10-29, 10-30); every MB a background app holds counts against the app
+# in front. Not restricted: Surfshark (a VPN runs in the background), YouTube, AirPlay, Amazon system apps.
+#
+# Apply (one line per app):
+#   tools/tv.py "cmd appops set <package> RUN_ANY_IN_BACKGROUND ignore"
+# Undo:
+#   tools/tv.py "cmd appops set <package> RUN_ANY_IN_BACKGROUND allow"
+# Check:
+#   tools/tv.py "cmd appops get <package> RUN_ANY_IN_BACKGROUND"
+com.amazon.firebat
+com.netflix.ninja
+com.hulu.plus
+com.sling
+com.viki.kindle
+net.smart_stb.plusapp
