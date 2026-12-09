@@ -9,7 +9,7 @@
 
     <!-- Apps pinned to the dock row at the bottom, in this order. Missing apps are skipped. -->
     <string-array name="dock_apps">
-        <item>com.amazon.firetv.youtube</item>
+        <item>org.smarttube.stable</item>
         <item>com.netflix.ninja</item>
         <item>com.amazon.firebat</item>
         <item>net.smart_stb.plusapp</item>
